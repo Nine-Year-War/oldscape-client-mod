@@ -51,16 +51,22 @@ public abstract class GameShell extends Canvas implements Runnable, MouseListene
     public int keyQueueReadPos;
     public int keyQueueWritePos;
 
+    /**
+     * Creates the window and starts the game loop. The game always renders at {@code width} by
+     * {@code height}; the window can be resized and the image is scaled to fit (see {@link #present}).
+     * The window opens at that size times the {@code client.scale} system property (default 1).
+     */
     public void init(int width, int height) {
         screenWidth = width;
         screenHeight = height;
         frameImage = new BufferedImage(width, height, BufferedImage.TYPE_INT_RGB);
         frameGraphics = frameImage.createGraphics();
+        int scale = Math.clamp(Integer.getInteger("client.scale", 1), 1, 8);
 
         // Swing components must be created and shown on the event dispatch thread.
         try {
             SwingUtilities.invokeAndWait(() -> {
-                setSize(width, height);
+                setSize(width * scale, height * scale);
                 setPreferredSize(getSize());
                 setFocusTraversalKeysEnabled(false);
                 frame = new GameFrame(this);
@@ -293,12 +299,20 @@ public abstract class GameShell extends Canvas implements Runnable, MouseListene
             if (!frameDirty || (strategy == null)) {
                 return;
             }
+            int canvasWidth = getWidth();
+            int canvasHeight = getHeight();
+            ScreenFit fit = ScreenFit.of(screenWidth, screenHeight, canvasWidth, canvasHeight);
             try {
                 do {
                     do {
-                        Graphics g = strategy.getDrawGraphics();
+                        Graphics2D g = (Graphics2D) strategy.getDrawGraphics();
                         try {
-                            g.drawImage(frameImage, 0, 0, null);
+                            drawBars(g, fit, canvasWidth, canvasHeight);
+                            // Whole-number zoom keeps pixels crisp; anything else would make them uneven, so smooth it.
+                            g.setRenderingHint(RenderingHints.KEY_INTERPOLATION, fit.isWholeScale()
+                                ? RenderingHints.VALUE_INTERPOLATION_NEAREST_NEIGHBOR
+                                : RenderingHints.VALUE_INTERPOLATION_BILINEAR);
+                            g.drawImage(frameImage, fit.x(), fit.y(), fit.width(), fit.height(), null);
                         } finally {
                             g.dispose();
                         }
@@ -315,12 +329,42 @@ public abstract class GameShell extends Canvas implements Runnable, MouseListene
         Toolkit.getDefaultToolkit().sync();
     }
 
+    /**
+     * Fills the space around the scaled image. The back buffer's old contents are undefined, so
+     * this is redrawn on every present.
+     */
+    private static void drawBars(Graphics2D g, ScreenFit fit, int canvasWidth, int canvasHeight) {
+        g.setColor(Color.BLACK);
+        if (fit.x() > 0) {
+            g.fillRect(0, 0, fit.x(), canvasHeight);
+            g.fillRect(fit.x() + fit.width(), 0, canvasWidth - fit.x() - fit.width(), canvasHeight);
+        }
+        if (fit.y() > 0) {
+            g.fillRect(0, 0, canvasWidth, fit.y());
+            g.fillRect(0, fit.y() + fit.height(), canvasWidth, canvasHeight - fit.y() - fit.height());
+        }
+    }
+
+    /**
+     * Where the game image currently sits in the window; used to turn mouse positions into game
+     * coordinates.
+     */
+    private ScreenFit screenFit() {
+        return ScreenFit.of(screenWidth, screenHeight, getWidth(), getHeight());
+    }
+
     @Override
     public void mousePressed(MouseEvent e) {
-        int x = e.getX();
-        int y = e.getY();
-
         idleCycles = 0;
+
+        ScreenFit fit = screenFit();
+        if (!fit.contains(e.getX(), e.getY())) {
+            return; // a click on the bars around the game
+        }
+
+        int x = fit.toSourceX(e.getX());
+        int y = fit.toSourceY(e.getY());
+
         lastMouseClickX = x;
         lastMouseClickY = y;
         lastMouseClickTime = System.currentTimeMillis();
@@ -357,8 +401,10 @@ public abstract class GameShell extends Canvas implements Runnable, MouseListene
 
     @Override
     public void mouseDragged(MouseEvent e) {
-        int x = e.getX();
-        int y = e.getY();
+        // Not clamped: a drag past the edge of the game keeps reporting where the mouse is.
+        ScreenFit fit = screenFit();
+        int x = fit.toSourceX(e.getX());
+        int y = fit.toSourceY(e.getY());
         idleCycles = 0;
         mouseX = x;
         mouseY = y;
@@ -366,11 +412,18 @@ public abstract class GameShell extends Canvas implements Runnable, MouseListene
 
     @Override
     public void mouseMoved(MouseEvent e) {
-        int x = e.getX();
-        int y = e.getY();
         idleCycles = 0;
-        mouseX = x;
-        mouseY = y;
+
+        ScreenFit fit = screenFit();
+        if (!fit.contains(e.getX(), e.getY())) {
+            // Over the bars counts as off the game, the same as leaving the window.
+            mouseX = -1;
+            mouseY = -1;
+            return;
+        }
+
+        mouseX = fit.toSourceX(e.getX());
+        mouseY = fit.toSourceY(e.getY());
     }
 
     @Override

@@ -25,3 +25,17 @@ java -jar target/317-1.0-SNAPSHOT.jar <node-id> <port-offset> <lowmem|highmem> <
 For example: `java -jar target/317-1.0-SNAPSHOT.jar 10 0 highmem members 32`.
 
 The client connects to `localhost` by default and keeps its cache in `~/.file_store_<storeid>/`.
+
+### Window size
+
+The game always renders at 765×503. The window can be resized (or made fullscreen) and the image
+scales to fit, keeping its shape, with black bars filling any leftover space. Whole-number zooms
+(2×, 3×, ...) stay pixel-sharp; other sizes are smoothed.
+
+To open the window zoomed in, add `-Dclient.scale=<n>` before `-jar`:
+
+```sh
+java -Dclient.scale=2 -jar target/317-1.0-SNAPSHOT.jar 10 0 highmem members 32
+```
+
+If that is bigger than the screen, the window opens as large as fits.

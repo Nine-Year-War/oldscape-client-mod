@@ -165,15 +165,9 @@ public class OnDemand implements Runnable {
                 }
                 partAvailable = 0;
             }
-        } catch (IOException ioexception) {
-            try {
-                socket.close();
-            } catch (Exception ignored) {
-            }
-            socket = null;
-            in = null;
-            out = null;
-            partAvailable = 0;
+        } catch (IOException e) {
+            Log.warn("Update server read failed; reconnecting", e);
+            disconnect();
         }
     }
 
@@ -291,6 +285,9 @@ public class OnDemand implements Runnable {
                 }
                 socketOpenTime = now;
                 socket = game.openSocket(43594 + Game.portOffset);
+                // Only the handshake below reads without checking available() first; don't let a
+                // silent server hang this thread there forever.
+                socket.setSoTimeout(10_000);
                 in = socket.getInputStream();
                 out = socket.getOutputStream();
                 out.write(15);
@@ -317,18 +314,28 @@ public class OnDemand implements Runnable {
             failCount = -10000;
             return;
         } catch (IOException e) {
-            e.printStackTrace();
+            Log.warn("Update server request failed; will reconnect", e);
         }
 
-        try {
-            socket.close();
-        } catch (Exception ignored) {
+        disconnect();
+        failCount++;
+    }
+
+    /**
+     * Drops the update-server connection (if any) so the next request reconnects.
+     */
+    private void disconnect() {
+        if (socket != null) {
+            try {
+                socket.close();
+            } catch (IOException ignored) {
+                // Nothing to do: we are discarding it.
+            }
         }
         socket = null;
         in = null;
         out = null;
         partAvailable = 0;
-        failCount++;
     }
 
     public int getSeqFrameCount() {
@@ -336,7 +343,7 @@ public class OnDemand implements Runnable {
     }
 
     public void request(int store, int file) {
-        if ((store < 0) || (store > storeFileVersions.length) || (file < 0) || (file > storeFileVersions[store].length)) {
+        if ((store < 0) || (store >= storeFileVersions.length) || (file < 0) || (file >= storeFileVersions[store].length)) {
             return;
         }
         if (storeFileVersions[store][file] == 0) {
@@ -378,7 +385,7 @@ public class OnDemand implements Runnable {
 
                 try {
                     Thread.sleep(del);
-                } catch (Exception ignored) {
+                } catch (InterruptedException ignored) {
                 }
 
                 active = true;
@@ -434,14 +441,7 @@ public class OnDemand implements Runnable {
                     waitCycles++;
 
                     if (waitCycles > 750) {
-                        try {
-                            socket.close();
-                        } catch (Exception ignored) {
-                        }
-                        socket = null;
-                        in = null;
-                        out = null;
-                        partAvailable = 0;
+                        disconnect();
                     }
                 } else {
                     waitCycles = 0;
@@ -467,7 +467,7 @@ public class OnDemand implements Runnable {
                 }
             }
         } catch (Exception exception) {
-            Signlink.reporterror("od_ex " + exception.getMessage());
+            Signlink.reporterror("Update server thread stopped", exception);
         }
     }
 

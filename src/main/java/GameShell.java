@@ -5,6 +5,7 @@ import java.awt.image.BufferStrategy;
 import java.awt.image.BufferedImage;
 import java.io.IOException;
 import java.lang.reflect.InvocationTargetException;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Consumer;
 
 public abstract class GameShell extends Canvas implements Runnable, MouseListener, MouseMotionListener, KeyListener, FocusListener {
@@ -13,7 +14,11 @@ public abstract class GameShell extends Canvas implements Runnable, MouseListene
     public final double[] frameTime = new double[100];
     public final int[] actionKey = new int[128];
     public final int[] keyQueue = new int[128];
-    public int state;
+    /**
+     * Above 0: shut down after that many cycles. -1: shut down requested (window closed).
+     * -2: shutting down. Written by the event dispatch thread, read by the game loop.
+     */
+    public volatile int state;
     public int deltime = 20;
     public int mindel = 1;
     public int fps;
@@ -35,11 +40,20 @@ public abstract class GameShell extends Canvas implements Runnable, MouseListene
     private BufferStrategy bufferStrategy;
     public GameFrame frame;
     public boolean refresh = true;
-    public boolean focused = true;
-    public int idleCycles;
-    public int mouseButton;
-    public int mouseX;
-    public int mouseY;
+    public volatile boolean focused = true;
+    public volatile int idleCycles;
+    public volatile int mouseButton;
+    public volatile int mouseX;
+    public volatile int mouseY;
+    // Input arrives on the event dispatch thread and is read by the game loop.
+    // Clicks are handed over under this lock so one landing mid-copy is not lost (see run()).
+    private final Object inputLock = new Object();
+    /**
+     * Written after input that changes plain fields ({@link #actionKey}); the game loop reads it
+     * every tick, which makes those writes visible to it.
+     */
+    private volatile int inputSequence;
+    private final AtomicBoolean shutdownStarted = new AtomicBoolean();
     public int lastMouseClickButton;
     public int lastMouseClickX;
     public int lastMouseClickY;
@@ -49,7 +63,11 @@ public abstract class GameShell extends Canvas implements Runnable, MouseListene
     public int mouseClickY;
     public long mouseClickTime;
     public int keyQueueReadPos;
-    public int keyQueueWritePos;
+    /**
+     * Volatile so a key written into {@link #keyQueue} is visible to the game loop before the
+     * position that says it is there.
+     */
+    public volatile int keyQueueWritePos;
 
     /**
      * Creates the window and starts the game loop. The game always renders at {@code width} by
@@ -173,11 +191,14 @@ public abstract class GameShell extends Canvas implements Runnable, MouseListene
                 long time = System.nanoTime();
 
                 for (; count < 256; count += ratio) {
-                    mouseClickButton = lastMouseClickButton;
-                    mouseClickX = lastMouseClickX;
-                    mouseClickY = lastMouseClickY;
-                    mouseClickTime = lastMouseClickTime;
-                    lastMouseClickButton = 0;
+                    readInputSequence();
+                    synchronized (inputLock) {
+                        mouseClickButton = lastMouseClickButton;
+                        mouseClickX = lastMouseClickX;
+                        mouseClickY = lastMouseClickY;
+                        mouseClickTime = lastMouseClickTime;
+                        lastMouseClickButton = 0;
+                    }
                     update();
                     keyQueueReadPos = keyQueueWritePos;
                 }
@@ -209,7 +230,7 @@ public abstract class GameShell extends Canvas implements Runnable, MouseListene
             }
         } catch (Exception e) {
             state = -1;
-            e.printStackTrace();
+            Log.error("Game loop crashed; shutting down", e);
         }
 
         if (state == -1) {
@@ -217,19 +238,24 @@ public abstract class GameShell extends Canvas implements Runnable, MouseListene
         }
     }
 
+    /**
+     * Unloads the game and, for the standalone window, exits. Runs once, whichever thread gets
+     * here first (the game loop, or the watchdog started by {@link #destroy}).
+     */
     public void shutdown() {
+        if (!shutdownStarted.compareAndSet(false, true)) {
+            return;
+        }
         state = -2;
         unload();
 
         if (frame != null) {
+            SwingUtilities.invokeLater(frame::dispose);
             try {
                 Thread.sleep(1000L);
-            } catch (Exception ignored) {
+            } catch (InterruptedException ignored) {
             }
-            try {
-                System.exit(0);
-            } catch (Throwable ignored) {
-            }
+            System.exit(0);
         }
     }
 
@@ -237,17 +263,24 @@ public abstract class GameShell extends Canvas implements Runnable, MouseListene
         deltime = 1000 / fps;
     }
 
+    /**
+     * Asks the game loop to shut down, without blocking the caller (usually the event dispatch
+     * thread, from the window's close button). If the loop has not started shutting down within
+     * five seconds, for example because it is stuck in a network call, shut down anyway.
+     */
     public void destroy() {
         state = -1;
 
-        try {
-            Thread.sleep(5000L);
-        } catch (Exception ignored) {
-        }
-
-        if (state == -1) {
-            shutdown();
-        }
+        Thread.ofPlatform().name("shutdown-watchdog").daemon().start(() -> {
+            try {
+                Thread.sleep(5000L);
+            } catch (InterruptedException e) {
+                return;
+            }
+            if (state == -1) {
+                shutdown();
+            }
+        });
     }
 
     @Override
@@ -365,17 +398,15 @@ public abstract class GameShell extends Canvas implements Runnable, MouseListene
         int x = fit.toSourceX(e.getX());
         int y = fit.toSourceY(e.getY());
 
-        lastMouseClickX = x;
-        lastMouseClickY = y;
-        lastMouseClickTime = System.currentTimeMillis();
+        int button = SwingUtilities.isRightMouseButton(e) ? 2 : 1;
 
-        if (SwingUtilities.isRightMouseButton(e)) {
-            lastMouseClickButton = 2;
-            mouseButton = 2;
-        } else {
-            lastMouseClickButton = 1;
-            mouseButton = 1;
+        synchronized (inputLock) {
+            lastMouseClickX = x;
+            lastMouseClickY = y;
+            lastMouseClickTime = System.currentTimeMillis();
+            lastMouseClickButton = button;
         }
+        mouseButton = button;
     }
 
     @Override
@@ -445,9 +476,12 @@ public abstract class GameShell extends Canvas implements Runnable, MouseListene
         }
 
         if (value > 4) {
-            keyQueue[keyQueueWritePos] = value;
-            keyQueueWritePos = (keyQueueWritePos + 1) & 0x7f;
+            int pos = keyQueueWritePos;
+            keyQueue[pos] = value;
+            keyQueueWritePos = (pos + 1) & 0x7f;
         }
+
+        inputSequence++;
     }
 
     @Override
@@ -459,6 +493,8 @@ public abstract class GameShell extends Canvas implements Runnable, MouseListene
         if ((action > 0) && (action < 128)) {
             actionKey[action] = 0;
         }
+
+        inputSequence++;
     }
 
     /**
@@ -483,6 +519,15 @@ public abstract class GameShell extends Canvas implements Runnable, MouseListene
     public void keyTyped(KeyEvent e) {
     }
 
+    /**
+     * A volatile read that makes input written on the event dispatch thread (before its last
+     * write of {@link #inputSequence}) visible to the game loop.
+     */
+    @SuppressWarnings("unused")
+    private void readInputSequence() {
+        int ignored = inputSequence;
+    }
+
     public int pollKey() {
         int key = -1;
         if (keyQueueWritePos != keyQueueReadPos) {
@@ -505,6 +550,7 @@ public abstract class GameShell extends Canvas implements Runnable, MouseListene
         for (int i = 0; i < 128; i++) {
             actionKey[i] = 0;
         }
+        inputSequence++;
     }
 
     /**

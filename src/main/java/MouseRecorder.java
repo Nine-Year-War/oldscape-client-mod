@@ -23,7 +23,7 @@ public class MouseRecorder implements Runnable {
             }
             try {
                 Thread.sleep(50L);
-            } catch (Exception ignored) {
+            } catch (InterruptedException ignored) {
             }
         }
     }

@@ -7,8 +7,10 @@ import java.io.InputStream;
 import java.io.OutputStream;
 import java.math.BigInteger;
 import java.net.InetAddress;
+import java.net.InetSocketAddress;
 import java.net.Socket;
 import java.net.URI;
+import java.net.URISyntaxException;
 import java.net.UnknownHostException;
 import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
@@ -709,13 +711,9 @@ public class Game extends GameShell {
     public URI getCodeBase() {
         try {
             return new URI("http://" + server + ":" + (80 + portOffset));
-        } catch (Exception ignored) {
+        } catch (URISyntaxException e) {
+            throw new IllegalStateException("Invalid server address: " + server, e);
         }
-        return null;
-    }
-
-    public String getParameter(String s) {
-        throw new UnsupportedOperationException();
     }
 
     @Override
@@ -777,11 +775,6 @@ public class Game extends GameShell {
             if (!lowmem) {
                 song = 7;
 
-                try {
-                    song = Integer.parseInt(getParameter("music"));
-                } catch (Exception ignored) {
-                }
-
                 songFading = true;
                 ondemand.request(2, song);
 
@@ -790,7 +783,7 @@ public class Game extends GameShell {
 
                     try {
                         Thread.sleep(100L);
-                    } catch (Exception ignored) {
+                    } catch (InterruptedException ignored) {
                     }
 
                     if (ondemand.failCount > 3) {
@@ -821,7 +814,7 @@ public class Game extends GameShell {
 
                 try {
                     Thread.sleep(100L);
-                } catch (Exception ignored) {
+                } catch (InterruptedException ignored) {
                 }
 
                 if (ondemand.failCount > 3) {
@@ -853,7 +846,7 @@ public class Game extends GameShell {
 
                 try {
                     Thread.sleep(100L);
-                } catch (Exception ignored) {
+                } catch (InterruptedException ignored) {
                 }
             }
 
@@ -886,7 +879,7 @@ public class Game extends GameShell {
 
                     try {
                         Thread.sleep(100L);
-                    } catch (Exception ignored) {
+                    } catch (InterruptedException ignored) {
                     }
                 }
             }
@@ -949,24 +942,28 @@ public class Game extends GameShell {
                     imageMapscene[i] = new Image8(archiveMedia, "mapscene", i);
                 }
             } catch (Exception ignored) {
+                // Expected: the loop stops at the first sprite the archive does not have.
             }
             try {
                 for (int i = 0; i < 100; i++) {
                     imageMapfunction[i] = new Image24(archiveMedia, "mapfunction", i);
                 }
             } catch (Exception ignored) {
+                // Expected: the loop stops at the first sprite the archive does not have.
             }
             try {
                 for (int i = 0; i < 20; i++) {
                     imageHitmarks[i] = new Image24(archiveMedia, "hitmarks", i);
                 }
             } catch (Exception ignored) {
+                // Expected: the loop stops at the first sprite the archive does not have.
             }
             try {
                 for (int i = 0; i < 20; i++) {
                     imageHeadicons[i] = new Image24(archiveMedia, "headicons", i);
                 }
             } catch (Exception ignored) {
+                // Expected: the loop stops at the first sprite the archive does not have.
             }
             imageMapmarker0 = new Image24(archiveMedia, "mapmarker", 0);
             imageMapmarker1 = new Image24(archiveMedia, "mapmarker", 1);
@@ -1112,8 +1109,7 @@ public class Game extends GameShell {
             NPCType.game = this;
             return;
         } catch (Exception exception) {
-            Signlink.reporterror("loaderror " + lastProgressMessage + " " + lastProgressPercent);
-            exception.printStackTrace();
+            Signlink.reporterror("Loading failed at " + lastProgressPercent + "% (" + lastProgressMessage + ")", exception);
         }
         errorLoading = true;
     }
@@ -1135,11 +1131,8 @@ public class Game extends GameShell {
     @Override
     public void unload() {
         Signlink.reporterror = false;
-        try {
-            if (connection != null) {
-                connection.close();
-            }
-        } catch (Exception ignored) {
+        if (connection != null) {
+            connection.close(); // handles its own IOExceptions
         }
         connection = null;
         stopMidi();
@@ -1382,6 +1375,7 @@ public class Game extends GameShell {
             } catch (Exception e) {
                 s = "logic problem";
                 archiveChecksum[8] = 0;
+                Signlink.reporterror("Fetching archive checksums failed", e);
 
                 if (!Signlink.reporterror) {
                     return;
@@ -1401,7 +1395,7 @@ public class Game extends GameShell {
 
                     try {
                         Thread.sleep(1000L);
-                    } catch (Exception ignored) {
+                    } catch (InterruptedException ignored) {
                     }
                 }
 
@@ -1596,8 +1590,21 @@ public class Game extends GameShell {
 
     static String server = "";
 
+    /**
+     * How long to wait for a server to accept a connection. Without it, connecting to an
+     * unreachable host blocks for the operating system's default (over a minute on some systems).
+     */
+    public static final int CONNECT_TIMEOUT_MS = 10_000;
+
     public Socket openSocket(int port) throws IOException {
-        return new Socket(InetAddress.getByName(server), port);
+        Socket socket = new Socket();
+        try {
+            socket.connect(new InetSocketAddress(InetAddress.getByName(server), port), CONNECT_TIMEOUT_MS);
+        } catch (IOException e) {
+            socket.close();
+            throw e;
+        }
+        return socket;
     }
 
     public void handleMouseInput() {
@@ -1778,7 +1785,7 @@ public class Game extends GameShell {
 
             clearTemporaryLocs();
         } catch (Exception e) {
-            e.printStackTrace();
+            Log.error("Building the scene failed", e);
         }
 
         if (super.frame != null) {
@@ -3061,11 +3068,8 @@ public class Game extends GameShell {
     }
 
     public void logout() {
-        try {
-            if (connection != null) {
-                connection.close();
-            }
-        } catch (Exception ignored) {
+        if (connection != null) {
+            connection.close(); // handles its own IOExceptions
         }
         connection = null;
         ingame = false;
@@ -3479,7 +3483,7 @@ public class Game extends GameShell {
                         addMessage(2, player.name, chat);
                     }
                 } catch (Exception exception) {
-                    Signlink.reporterror("cde2");
+                    Signlink.reporterror("Could not decode a public chat message", exception);
                 }
             }
         }
@@ -3676,11 +3680,6 @@ public class Game extends GameShell {
         imageTitlebutton = new Image8(archiveTitle, "titlebutton", 0);
         imageRunes = new Image8[12];
         int icon = 0;
-
-        try {
-            icon = Integer.parseInt(getParameter("fl_icon"));
-        } catch (Exception ignored) {
-        }
 
         if (icon == 0) {
             for (int i = 0; i < 12; i++) {
@@ -4220,6 +4219,7 @@ public class Game extends GameShell {
         } catch (IOException _ex) {
             tryReconnect();
         } catch (Exception exception) {
+            Log.error("Sending packets failed; logging out", exception);
             logout();
         }
     }
@@ -4582,7 +4582,8 @@ public class Game extends GameShell {
             if (filestores[0] != null) {
                 data = filestores[0].read(fileId);
             }
-        } catch (Exception ignored) {
+        } catch (RuntimeException e) {
+            Log.warn("Could not read archive " + fileId + " from the cache; downloading it", e);
         }
 
         if (data != null) {
@@ -4647,7 +4648,8 @@ public class Game extends GameShell {
                     if (filestores[0] != null) {
                         filestores[0].write(data, fileId, data.length);
                     }
-                } catch (Exception _ex) {
+                } catch (Exception e) {
+                    Log.warn("Could not write archive " + fileId + " to the cache; caching disabled", e);
                     filestores[0] = null;
                 }
 
@@ -4679,9 +4681,10 @@ public class Game extends GameShell {
                 if (!Signlink.reporterror) {
                     return null;
                 }
-            } catch (Exception _ex) {
+            } catch (Exception e) {
                 error = "Unexpected error";
                 data = null;
+                Signlink.reporterror("Downloading " + caption + " failed", e);
                 if (!Signlink.reporterror) {
                     return null;
                 }
@@ -4697,7 +4700,7 @@ public class Game extends GameShell {
                     }
                     try {
                         Thread.sleep(1000L);
-                    } catch (Exception ignored) {
+                    } catch (InterruptedException ignored) {
                     }
                 }
                 wait *= 2;
@@ -4732,10 +4735,9 @@ public class Game extends GameShell {
             logout();
         }
 
-        try {
-            this.connection.close();
-        } catch (Exception ignored) {
-        }
+        // The original client closes its JAGGRAB socket here. This used to close the game
+        // connection instead, killing the session that login() had just re-established.
+        closeJaggrabSocket();
     }
 
     public void useMenuOption(int optionID) {
@@ -6062,7 +6064,8 @@ public class Game extends GameShell {
                 int i1 = 0;
                 try {
                     i1 = Integer.parseInt(chatbackInput);
-                } catch (Exception ignored) {
+                } catch (NumberFormatException ignored) {
+                    // Not a number (or too big): send 0, as the client always has.
                 }
                 out.writeOp(208);
                 out.write32(i1);
@@ -6937,7 +6940,7 @@ public class Game extends GameShell {
                 case 1 -> {
                     try {
                         Thread.sleep(2000L);
-                    } catch (Exception ignored) {
+                    } catch (InterruptedException ignored) {
                     }
                     login(username, password, reconnect);
                     return;
@@ -7126,7 +7129,7 @@ public class Game extends GameShell {
 
                         try {
                             Thread.sleep(1000L);
-                        } catch (Exception ignored) {
+                        } catch (InterruptedException ignored) {
                         }
                     }
                     login(username, password, reconnect);
@@ -7137,7 +7140,7 @@ public class Game extends GameShell {
                         if (loginAttempts < 2) {
                             try {
                                 Thread.sleep(2000L);
-                            } catch (Exception ignored) {
+                            } catch (InterruptedException ignored) {
                             }
                             loginAttempts++;
                             login(username, password, reconnect);
@@ -7708,7 +7711,7 @@ public class Game extends GameShell {
                     }
                 }
             } catch (Exception e) {
-                e.printStackTrace();
+                Log.warn("Could not play sound " + waveIDs[wave], e);
             }
 
             if (!failed || (waveDelay[wave] == -5)) {
@@ -9436,7 +9439,7 @@ public class Game extends GameShell {
             flameActive = false;
             try {
                 Thread.sleep(50L);
-            } catch (Exception ignored) {
+            } catch (InterruptedException ignored) {
             }
         }
         imageTitlebox = null;
@@ -9745,7 +9748,8 @@ public class Game extends GameShell {
                     arith = nextArithmetic;
                 }
             } while (true);
-        } catch (Exception _ex) {
+        } catch (Exception e) {
+            Log.warn("Interface script " + scriptId + " failed", e);
             return -1;
         }
     }
@@ -10087,18 +10091,23 @@ public class Game extends GameShell {
         return true;
     }
 
+    private void closeJaggrabSocket() {
+        if (jaggrabSocket != null) {
+            try {
+                jaggrabSocket.close();
+            } catch (IOException ignored) {
+                // Nothing to do: we are discarding it.
+            }
+            jaggrabSocket = null;
+        }
+    }
+
     public DataInputStream openURL(String s) throws IOException {
         if (!jaggrabEnabled) {
             return new DataInputStream(getCodeBase().resolve(s).toURL().openStream());
         }
 
-        if (jaggrabSocket != null) {
-            try {
-                jaggrabSocket.close();
-            } catch (Exception ignored) {
-            }
-            jaggrabSocket = null;
-        }
+        closeJaggrabSocket();
         jaggrabSocket = openSocket(43595);
         jaggrabSocket.setSoTimeout(10000);
         InputStream in = jaggrabSocket.getInputStream();
@@ -10362,7 +10371,7 @@ public class Game extends GameShell {
 
             try {
                 Thread.sleep(20); // 50fps seems fine
-            } catch (Exception ignored) {
+            } catch (InterruptedException ignored) {
             }
         }
 
@@ -11063,6 +11072,11 @@ public class Game extends GameShell {
                 return false;
             }
 
+            if (packetSize > in.data.length) {
+                // Variable-size packets can declare up to 65535 bytes; the 317 buffer holds 5000.
+                in.data = new byte[packetSize];
+            }
+
             in.position = 0;
             connection.read(in.data, 0, packetSize);
 
@@ -11161,9 +11175,8 @@ public class Game extends GameShell {
             for (int j15 = 0; (j15 < packetSize) && (j15 < 50); j15++) {
                 s2.append(in.data[j15]).append(",");
             }
-            Signlink.reporterror(s2.toString());
+            Signlink.reporterror(s2.toString(), e);
             logout();
-            e.printStackTrace();
         }
 
         return true;
@@ -11913,7 +11926,7 @@ public class Game extends GameShell {
                     addMessage(3, StringUtil.formatName(name37), message);
                 }
             } catch (Exception exception1) {
-                Signlink.reporterror("cde1");
+                Signlink.reporterror("Could not decode a private message", exception1);
             }
         }
     }

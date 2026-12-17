@@ -274,6 +274,7 @@ public class IfType {
             image = new Image24(media, name, id);
             imageCache.put(uid, image);
         } catch (Exception _ex) {
+            // A missing sprite is normal: callers treat null as "no image".
             return null;
         }
         return image;

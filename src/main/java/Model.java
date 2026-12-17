@@ -1802,6 +1802,7 @@ public class Model extends Entity {
         try {
             draw(false, false, 0);
         } catch (Exception ignored) {
+            // Kept from the original client: skip a model the rasterizer cannot handle this frame rather than crash.
         }
     }
 
@@ -1985,6 +1986,7 @@ public class Model extends Entity {
         try {
             draw(clipped, picking, bitset);
         } catch (Exception ignored) {
+            // Kept from the original client: skip a model the rasterizer cannot handle this frame rather than crash.
         }
     }
 

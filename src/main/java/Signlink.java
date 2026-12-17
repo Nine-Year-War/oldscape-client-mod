@@ -1,5 +1,6 @@
 import java.io.*;
 import java.net.InetAddress;
+import java.net.UnknownHostException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 
@@ -33,7 +34,7 @@ public class Signlink implements Runnable {
         if (active) {
             try {
                 Thread.sleep(500L);
-            } catch (Exception ignored) {
+            } catch (InterruptedException ignored) {
             }
             active = false;
         }
@@ -45,7 +46,7 @@ public class Signlink implements Runnable {
         while (!active) {
             try {
                 Thread.sleep(50L);
-            } catch (Exception ignored) {
+            } catch (InterruptedException ignored) {
             }
         }
     }
@@ -69,6 +70,7 @@ public class Signlink implements Runnable {
                     return a + s + "/";
                 }
             } catch (Exception ignored) {
+                // Not usable here; try the next candidate folder.
             }
         }
         return null;
@@ -139,13 +141,21 @@ public class Signlink implements Runnable {
     }
 
     public static void reporterror(String s) {
+        reporterror(s, null);
+    }
+
+    /**
+     * Logs an error, with its stack trace when there is one. Silent once the client is shutting
+     * down ({@link #reporterror} is cleared by unload).
+     */
+    public static void reporterror(String s, Throwable cause) {
         if (!reporterror) {
             return;
         }
         if (!active) {
             return;
         }
-        System.out.println("Error: " + s);
+        Log.error(s, cause);
     }
 
     public Signlink() {
@@ -165,14 +175,14 @@ public class Signlink implements Runnable {
                 cache_idx[j] = new RandomAccessFile(cachedir + "main_file_cache.idx" + j, "rw");
             }
         } catch (Exception e) {
-            e.printStackTrace();
+            Log.error("Could not open the cache in " + cachedir, e);
         }
 
         for (int i = threadliveid; threadliveid == i; ) {
             if (dnsreq != null) {
                 try {
                     dns = InetAddress.getByName(dnsreq).getHostName();
-                } catch (Exception _ex) {
+                } catch (UnknownHostException e) {
                     dns = "unknown";
                 }
                 dnsreq = null;
@@ -196,7 +206,7 @@ public class Signlink implements Runnable {
 
             try {
                 Thread.sleep(50L);
-            } catch (Exception ignored) {
+            } catch (InterruptedException ignored) {
             }
         }
     }

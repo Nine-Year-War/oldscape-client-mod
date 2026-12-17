@@ -171,6 +171,7 @@ public class Draw3D {
                 }
                 textureCount++;
             } catch (Exception ignored) {
+                // Not every texture id exists in the archive; a missing one is skipped.
             }
         }
     }

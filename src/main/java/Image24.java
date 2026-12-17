@@ -34,8 +34,8 @@ public class Image24 extends DoublyLinkedList.Node {
             pixels = new int[width * height];
             PixelGrabber pixelgrabber = new PixelGrabber(image, 0, 0, width, height, pixels, 0, width);
             pixelgrabber.grabPixels();
-        } catch (Exception _ex) {
-            System.out.println("Error converting jpg");
+        } catch (Exception e) {
+            Log.warn("Could not decode a JPEG image", e);
         }
     }
 
@@ -350,6 +350,8 @@ public class Image24 extends DoublyLinkedList.Node {
                 leftOff += Draw2D.width;
             }
         } catch (Exception ignored) {
+            // Kept from the original client: parts of a rotated sprite that fall off the screen
+            // index outside the pixel buffer; they are simply not drawn.
         }
     }
 
@@ -384,6 +386,8 @@ public class Image24 extends DoublyLinkedList.Node {
                 leftOff += Draw2D.width;
             }
         } catch (Exception ignored) {
+            // Kept from the original client: parts of a rotated sprite that fall off the screen
+            // index outside the pixel buffer; they are simply not drawn.
         }
     }
 

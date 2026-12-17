@@ -1606,7 +1606,9 @@ public class Scene {
                     if (tile.containsLocs) {
                         continue;
                     }
-                } catch (Exception ignored) {
+                } catch (Exception e) {
+                    // Keep drawing the rest of the scene without this tile's objects.
+                    Log.warn("Drawing objects on a tile failed", e);
                     tile.containsLocs = false;
                 }
             }

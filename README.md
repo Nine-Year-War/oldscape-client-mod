@@ -26,6 +26,12 @@ For example: `java -jar target/317-1.0-SNAPSHOT.jar 10 0 highmem members 32`.
 
 The client connects to `localhost` by default and keeps its cache in `~/.file_store_<storeid>/`.
 
+### Sound
+
+Sound effects and music play through Java Sound, with no extra setup. The first song can take a
+couple of seconds to start while the JDK's synthesizer loads its instruments. On a machine without
+an audio device the client logs one warning and runs silently.
+
 ### Window size
 
 The game always renders at 765×503. The window can be resized (or made fullscreen) and the image

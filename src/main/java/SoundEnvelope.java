@@ -18,7 +18,16 @@ public class SoundEnvelope {
     public int amplitude;
     public int ticks;
 
+    /**
+     * Starts with a straight ramp from 0 to full. A filter's range envelope only has its shape in
+     * the data when the filter changes over the sound ({@link SoundFilter#read}); otherwise it was
+     * left empty and evaluating it threw. In that case the filter's start and end settings are
+     * equal, so the envelope's value has no effect and any shape is correct.
+     */
     public SoundEnvelope() {
+        length = 2;
+        shapeDelta = new int[]{0, 65535};
+        shapePeak = new int[]{0, 65535};
     }
 
     public void read(Buffer in) {

@@ -14,18 +14,6 @@ public class Signlink implements Runnable {
     public static int threadliveid;
     public static String dnsreq = null;
     public static String dns = null;
-    public static int savelen;
-    public static String savereq = null;
-    public static byte[] savebuf = null;
-    public static boolean midiplay;
-    public static int midipos;
-    public static String midi = null;
-    public static int midivol;
-    public static int midifade;
-    public static boolean waveplay;
-    public static int wavepos;
-    public static String wave = null;
-    public static int wavevol;
     public static boolean reporterror = true;
 
     public static void startpriv() {
@@ -40,7 +28,6 @@ public class Signlink implements Runnable {
         }
 
         dnsreq = null;
-        savereq = null;
         Thread.ofPlatform().name("signlink").daemon().start(new Signlink());
 
         while (!active) {
@@ -100,46 +87,6 @@ public class Signlink implements Runnable {
         dnsreq = dns;
     }
 
-    public static synchronized boolean wavesave(byte[] src, int len) {
-        if (len > 2000000) {
-            return false;
-        }
-        if (savereq != null) {
-            return false;
-        } else {
-            wavepos = (wavepos + 1) % 5;
-            savelen = len;
-            savebuf = src;
-            waveplay = true;
-            savereq = "sound" + wavepos + ".wav";
-            return true;
-        }
-    }
-
-    public static synchronized boolean wavereplay() {
-        if (savereq != null) {
-            return false;
-        } else {
-            savebuf = null;
-            waveplay = true;
-            savereq = "sound" + wavepos + ".wav";
-            return true;
-        }
-    }
-
-    public static synchronized void midisave(byte[] data, int len) {
-        if (len > 0x1e8480) {
-            return;
-        }
-        if (savereq == null) {
-            midipos = (midipos + 1) % 5;
-            savelen = len;
-            savebuf = data;
-            midiplay = true;
-            savereq = "jingle" + midipos + ".mid";
-        }
-    }
-
     public static void reporterror(String s) {
         reporterror(s, null);
     }
@@ -186,22 +133,6 @@ public class Signlink implements Runnable {
                     dns = "unknown";
                 }
                 dnsreq = null;
-            } else if (savereq != null) {
-                if (savebuf != null) {
-                    try (OutputStream out = Files.newOutputStream(Path.of(cachedir + savereq))) {
-                        out.write(savebuf, 0, savelen);
-                    } catch (IOException ignored) {
-                    }
-                }
-                if (waveplay) {
-                    wave = cachedir + savereq;
-                    waveplay = false;
-                }
-                if (midiplay) {
-                    midi = cachedir + savereq;
-                    midiplay = false;
-                }
-                savereq = null;
             }
 
             try {

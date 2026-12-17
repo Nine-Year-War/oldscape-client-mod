@@ -270,6 +270,7 @@ public class Game extends GameShell {
     public String modalMessage;
     public int privateChatSetting;
     public Buffer login = new Buffer(1024);
+    public final AudioPlayer audio = new AudioPlayer();
     public boolean waveEnabled = true;
     public int[] flameGradient;
     public int[] flameGradient0;
@@ -1136,6 +1137,7 @@ public class Game extends GameShell {
         }
         connection = null;
         stopMidi();
+        audio.close();
         if (mouseRecorder != null) {
             mouseRecorder.active = false;
             mouseRecorder = null;
@@ -1331,8 +1333,7 @@ public class Game extends GameShell {
     }
 
     public void stopMidi() {
-        Signlink.midifade = 0;
-        Signlink.midi = "stop";
+        audio.stopSong();
     }
 
     public void loadArchiveChecksums() throws IOException {
@@ -1731,9 +1732,11 @@ public class Game extends GameShell {
         }
     }
 
-    public void midisave(boolean fade, byte[] data) {
-        Signlink.midifade = fade ? 1 : 0;
-        Signlink.midisave(data, data.length);
+    /**
+     * @param fade true for area music (fades out the current song, then loops); false for a jingle.
+     */
+    public void playSong(boolean fade, byte[] data) {
+        audio.playSong(data, fade);
     }
 
     public void buildScene() {
@@ -2111,7 +2114,7 @@ public class Game extends GameShell {
     }
 
     public boolean wavereplay() {
-        return Signlink.wavereplay();
+        return audio.replaySound();
     }
 
     public void handleInterfaceInput(IfType parent, int x, int y, int scrollPosition) {
@@ -2392,22 +2395,22 @@ public class Game extends GameShell {
             boolean active = midiEnabled;
 
             if (varp == 0) {
-                midivol(midiEnabled, 0);
+                setMusicVolume(0);
                 midiEnabled = true;
             }
 
             if (varp == 1) {
-                midivol(midiEnabled, -400);
+                setMusicVolume(-400);
                 midiEnabled = true;
             }
 
             if (varp == 2) {
-                midivol(midiEnabled, -800);
+                setMusicVolume(-800);
                 midiEnabled = true;
             }
 
             if (varp == 3) {
-                midivol(midiEnabled, -1200);
+                setMusicVolume(-1200);
                 midiEnabled = true;
             }
 
@@ -3955,7 +3958,7 @@ public class Game extends GameShell {
                 }
             } else if (request.store == 2) {
                 if ((request.file == song) && (request.data != null)) {
-                    midisave(songFading, request.data);
+                    playSong(songFading, request.data);
                 }
             } else if (request.store == 3) {
                 if (sceneState == 1) {
@@ -4061,7 +4064,7 @@ public class Game extends GameShell {
         if (src == null) {
             return true;
         }
-        return Signlink.wavesave(src, len);
+        return audio.playSound(src, len);
     }
 
     public void resetInterfaceAnimation(int interfaceID) {
@@ -9074,7 +9077,7 @@ public class Game extends GameShell {
     }
 
     public void setWaveVolume(int volume) {
-        Signlink.wavevol = volume;
+        audio.setSoundVolume(volume);
     }
 
     private void drawMultizone() {
@@ -9638,11 +9641,8 @@ public class Game extends GameShell {
         }
     }
 
-    public void midivol(boolean active, int vol) {
-        Signlink.midivol = vol;
-        if (active) {
-            Signlink.midi = "voladjust";
-        }
+    public void setMusicVolume(int vol) {
+        audio.setMusicVolume(vol);
     }
 
     public int executeClientscript1(IfType iface, int scriptId) {

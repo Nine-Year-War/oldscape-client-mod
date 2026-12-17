@@ -1316,23 +1316,25 @@ public class Game extends GameShell {
         Draw2D.fillRect(((x / 2) - 150) + (percent * 3), midY + 2, 300 - (percent * 3), 30, 0);
 
         fontBold12.drawStringCenter(message, x / 2, ((y / 2) + 5) - offsetY, 0xffffff);
-        imageTitle4.draw(super.graphics, 202, 171);
+        blit(imageTitle4, 202, 171);
 
         if (redrawTitleBackground) {
             redrawTitleBackground = false;
 
             if (!flameActive) {
-                imageTitle0.draw(super.graphics, 0, 0);
-                imageTitle1.draw(super.graphics, 637, 0);
+                blit(imageTitle0, 0, 0);
+                blit(imageTitle1, 637, 0);
             }
 
-            imageTitle2.draw(super.graphics, 128, 0);
-            imageTitle3.draw(super.graphics, 202, 371);
-            imageTitle5.draw(super.graphics, 0, 265);
-            imageTitle6.draw(super.graphics, 562, 265);
-            imageTitle7.draw(super.graphics, 128, 171);
-            imageTitle8.draw(super.graphics, 562, 171);
+            blit(imageTitle2, 128, 0);
+            blit(imageTitle3, 202, 371);
+            blit(imageTitle5, 0, 265);
+            blit(imageTitle6, 562, 265);
+            blit(imageTitle7, 128, 171);
+            blit(imageTitle8, 562, 171);
         }
+
+        present();
     }
 
     public void stopMidi() {
@@ -1454,7 +1456,7 @@ public class Game extends GameShell {
             drawMenu();
         }
 
-        areaChatback.draw(super.graphics, 17, 357);
+        blit(areaChatback, 17, 357);
 
         areaViewport.bind();
         Draw3D.lineOffset = areaViewportOffsets;
@@ -2768,7 +2770,7 @@ public class Game extends GameShell {
             drawMenu();
         }
 
-        areaSidebar.draw(super.graphics, 553, 205);
+        blit(areaSidebar, 553, 205);
         areaViewport.bind();
         Draw3D.lineOffset = areaViewportOffsets;
     }
@@ -3761,7 +3763,8 @@ public class Game extends GameShell {
             areaViewport.bind();
             fontPlain12.drawStringCenter("Loading - please wait.", 257, 151, 0);
             fontPlain12.drawStringCenter("Loading - please wait.", 256, 150, 0xffffff);
-            areaViewport.draw(super.graphics, 4, 4);
+            blit(areaViewport, 4, 4);
+            present(); // the scene build below blocks
             sceneState = 1;
             sceneLoadStartTime = System.currentTimeMillis();
         }
@@ -4717,7 +4720,8 @@ public class Game extends GameShell {
         fontPlain12.drawStringCenter("Connection lost", 256, 143, 0xffffff);
         fontPlain12.drawStringCenter("Please wait - attempting to reestablish", 257, 159, 0);
         fontPlain12.drawStringCenter("Please wait - attempting to reestablish", 256, 158, 0xffffff);
-        areaViewport.draw(super.graphics, 4, 4);
+        blit(areaViewport, 4, 4);
+        present(); // login() below blocks on the network
         minimapState = 0;
         flagSceneTileX = 0;
         ingame = false;
@@ -7833,13 +7837,16 @@ public class Game extends GameShell {
     }
 
     public void drawError() {
-        Graphics g = this.getGraphics();
-        g.setColor(Color.black);
-        g.fillRect(0, 0, 765, 503);
-
         setFramerate(1);
 
         flameActive = false; // tell flame threads to end
+
+        drawToFrame(this::drawErrorMessage);
+    }
+
+    private void drawErrorMessage(Graphics2D g) {
+        g.setColor(Color.black);
+        g.fillRect(0, 0, 765, 503);
 
         int y = 35;
 
@@ -8271,22 +8278,22 @@ public class Game extends GameShell {
     public void drawGame() {
         if (redrawTitleBackground) {
             redrawTitleBackground = false;
-            areaBackleft1.draw(super.graphics, 0, 4);
-            areaBackleft2.draw(super.graphics, 0, 357);
-            areaBackright1.draw(super.graphics, 722, 4);
-            areaBackright2.draw(super.graphics, 743, 205);
-            areaBacktop1.draw(super.graphics, 0, 0);
-            areaBackvmid1.draw(super.graphics, 516, 4);
-            areaBackvmid2.draw(super.graphics, 516, 205);
-            areaBackvmid3.draw(super.graphics, 496, 357);
-            areaBackhmid2.draw(super.graphics, 0, 338);
+            blit(areaBackleft1, 0, 4);
+            blit(areaBackleft2, 0, 357);
+            blit(areaBackright1, 722, 4);
+            blit(areaBackright2, 743, 205);
+            blit(areaBacktop1, 0, 0);
+            blit(areaBackvmid1, 516, 4);
+            blit(areaBackvmid2, 516, 205);
+            blit(areaBackvmid3, 496, 357);
+            blit(areaBackhmid2, 0, 338);
             redrawSidebar = true;
             redrawChatback = true;
             redrawSideicons = true;
             redrawPrivacySettings = true;
             if (sceneState != 2) {
-                areaViewport.draw(super.graphics, 4, 4);
-                areaMapback.draw(super.graphics, 550, 4);
+                blit(areaViewport, 4, 4);
+                blit(areaMapback, 550, 4);
             }
         }
 
@@ -8368,7 +8375,7 @@ public class Game extends GameShell {
 
         if (sceneState == 2) {
             drawMinimap();
-            areaMapback.draw(super.graphics, 550, 4);
+            blit(areaMapback, 550, 4);
         }
 
         if (flashingTab != -1) {
@@ -8439,7 +8446,7 @@ public class Game extends GameShell {
                 imageSideicons[6].blit(208, 13);
             }
         }
-        areaBackhmid1.draw(super.graphics, 516, 160);
+        blit(areaBackhmid1, 516, 160);
         areaBackbase2.bind();
         imageBackbase2.blit(0, 0);
         if (sidebarInterfaceID == -1) {
@@ -8485,7 +8492,7 @@ public class Game extends GameShell {
                 imageSideicons[12].blit(226, 2);
             }
         }
-        areaBackbase2.draw(super.graphics, 496, 466);
+        blit(areaBackbase2, 496, 466);
         areaViewport.bind();
     }
 
@@ -8530,7 +8537,7 @@ public class Game extends GameShell {
             fontPlain12.drawStringTaggableCenter("Off", 324, 41, 0xff0000, true);
         }
         fontPlain12.drawStringTaggableCenter("Report abuse", 458, 33, 0xffffff, true);
-        areaBackbase1.draw(super.graphics, 0, 453);
+        blit(areaBackbase1, 0, 453);
         areaViewport.bind();
     }
 
@@ -10162,7 +10169,7 @@ public class Game extends GameShell {
             dstOffset += step;
         }
 
-        imageTitle0.draw(super.graphics, 0, 0);
+        blit(imageTitle0, 0, 0);
         System.arraycopy(imageFlamesRight.pixels, 0, imageTitle1.pixels, 0, 33920);
 
         srcOffset = 0;
@@ -10193,7 +10200,7 @@ public class Game extends GameShell {
             dstOffset += 128 - step - offset;
         }
 
-        imageTitle1.draw(super.graphics, 637, 0);
+        blit(imageTitle1, 637, 0);
     }
 
     public void readPlayers() {
@@ -10327,16 +10334,16 @@ public class Game extends GameShell {
             fontBold12.drawStringTaggableCenter("Cancel", x, y + 5, 0xffffff, true);
         }
 
-        imageTitle4.draw(super.graphics, 202, 171);
+        blit(imageTitle4, 202, 171);
 
         if (redrawTitleBackground) {
             redrawTitleBackground = false;
-            imageTitle2.draw(super.graphics, 128, 0);
-            imageTitle3.draw(super.graphics, 202, 371);
-            imageTitle5.draw(super.graphics, 0, 265);
-            imageTitle6.draw(super.graphics, 562, 265);
-            imageTitle7.draw(super.graphics, 128, 171);
-            imageTitle8.draw(super.graphics, 562, 171);
+            blit(imageTitle2, 128, 0);
+            blit(imageTitle3, 202, 371);
+            blit(imageTitle5, 0, 265);
+            blit(imageTitle6, 562, 265);
+            blit(imageTitle7, 128, 171);
+            blit(imageTitle8, 562, 171);
         }
     }
 
@@ -10348,6 +10355,7 @@ public class Game extends GameShell {
 
             updateFlames();
             drawFlames();
+            present();
 
             // the code here originally was some sort of lag detection code. It's not very useful anymore, and
             // made the flames look choppier.
@@ -11397,7 +11405,8 @@ public class Game extends GameShell {
         areaViewport.bind();
         fontPlain12.drawStringCenter("Loading - please wait.", 257, 151, 0);
         fontPlain12.drawStringCenter("Loading - please wait.", 256, 150, 0xffffff);
-        areaViewport.draw(super.graphics, 4, 4);
+        blit(areaViewport, 4, 4);
+        present(); // fetching and building the region blocks
 
         if (packetType == PacketIn.REBUILD_REGION) {
             fetchMaps();
@@ -12229,7 +12238,7 @@ public class Game extends GameShell {
         drawDebug();
         drawSystemUpdateTimer();
 
-        areaViewport.draw(super.graphics, 4, 4);
+        blit(areaViewport, 4, 4);
 
         this.cameraX = cameraX;
         this.cameraY = cameraY;

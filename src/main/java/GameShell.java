@@ -1,8 +1,11 @@
 import javax.swing.*;
 import java.awt.*;
 import java.awt.event.*;
+import java.awt.image.BufferStrategy;
+import java.awt.image.BufferedImage;
 import java.io.IOException;
 import java.lang.reflect.InvocationTargetException;
+import java.util.function.Consumer;
 
 public abstract class GameShell extends Canvas implements Runnable, MouseListener, MouseMotionListener, KeyListener, FocusListener {
 
@@ -17,7 +20,19 @@ public abstract class GameShell extends Canvas implements Runnable, MouseListene
     public boolean debug = false;
     public int screenWidth;
     public int screenHeight;
-    public Graphics graphics;
+    /**
+     * Guards {@link #frameImage}, {@link #frameGraphics} and {@link #frameDirty}. The game loop and
+     * the title-screen flames thread both draw, and the event dispatch thread presents on repaint.
+     */
+    private final Object frameLock = new Object();
+    /**
+     * The whole client image. Regions are drawn into it as they change (see {@link #blit}), and it
+     * is shown on screen in one piece by {@link #present}.
+     */
+    private BufferedImage frameImage;
+    private Graphics2D frameGraphics;
+    private boolean frameDirty;
+    private BufferStrategy bufferStrategy;
     public GameFrame frame;
     public boolean refresh = true;
     public boolean focused = true;
@@ -39,6 +54,8 @@ public abstract class GameShell extends Canvas implements Runnable, MouseListene
     public void init(int width, int height) {
         screenWidth = width;
         screenHeight = height;
+        frameImage = new BufferedImage(width, height, BufferedImage.TYPE_INT_RGB);
+        frameGraphics = frameImage.createGraphics();
 
         // Swing components must be created and shown on the event dispatch thread.
         try {
@@ -53,7 +70,8 @@ public abstract class GameShell extends Canvas implements Runnable, MouseListene
                         destroy();
                     }
                 });
-                graphics = getGraphics();
+                createBufferStrategy(2);
+                bufferStrategy = getBufferStrategy();
                 requestFocus();
             });
         } catch (InterruptedException e) {
@@ -165,6 +183,7 @@ public abstract class GameShell extends Canvas implements Runnable, MouseListene
                 }
 
                 draw();
+                present();
 
                 frameTime[fpos] = (double) (System.nanoTime() - time) / 1_000_000.0;
                 fpos = (fpos + 1) % frameTime.length;
@@ -227,20 +246,73 @@ public abstract class GameShell extends Canvas implements Runnable, MouseListene
 
     @Override
     public void update(Graphics g) {
-        if (graphics == null) {
-            graphics = g;
-        }
-        refresh = true;
-        refresh();
+        paint(g);
     }
 
+    /**
+     * Called by AWT when the window needs repainting, such as after being uncovered. The last
+     * frame is still in {@link #frameImage}, so it is shown again straight away.
+     */
     @Override
     public void paint(Graphics g) {
-        if (graphics == null) {
-            graphics = g;
-        }
         refresh = true;
         refresh();
+        synchronized (frameLock) {
+            frameDirty = true;
+        }
+        present();
+    }
+
+    /**
+     * Copies a drawn region into the frame. It appears on screen at the next {@link #present}.
+     */
+    public void blit(DrawArea area, int x, int y) {
+        synchronized (frameLock) {
+            area.draw(frameGraphics, x, y);
+            frameDirty = true;
+        }
+    }
+
+    /**
+     * Draws directly into the frame with Java2D, for screens not made of {@link DrawArea}s.
+     */
+    public void drawToFrame(Consumer<Graphics2D> painter) {
+        synchronized (frameLock) {
+            painter.accept(frameGraphics);
+            frameDirty = true;
+        }
+    }
+
+    /**
+     * Shows the frame on screen if anything was drawn since it was last shown. Safe to call from
+     * any thread; does nothing before the window exists or after it is gone.
+     */
+    public void present() {
+        synchronized (frameLock) {
+            BufferStrategy strategy = bufferStrategy;
+            if (!frameDirty || (strategy == null)) {
+                return;
+            }
+            try {
+                do {
+                    do {
+                        Graphics g = strategy.getDrawGraphics();
+                        try {
+                            g.drawImage(frameImage, 0, 0, null);
+                        } finally {
+                            g.dispose();
+                        }
+                    } while (strategy.contentsRestored());
+                    strategy.show();
+                } while (strategy.contentsLost());
+                frameDirty = false;
+            } catch (IllegalStateException e) {
+                // The window is being torn down; there is nothing left to show the frame on.
+                return;
+            }
+        }
+        // Flush the window system's queue so frames are not batched up (noticeable on Linux/X11).
+        Toolkit.getDefaultToolkit().sync();
     }
 
     @Override
@@ -424,39 +496,30 @@ public abstract class GameShell extends Canvas implements Runnable, MouseListene
     }
 
     public void drawProgress(int percent, String message) throws IOException {
-        while (graphics == null) {
-            graphics = this.getGraphics();
-            try {
-                this.repaint();
-            } catch (Exception ignored) {
+        drawToFrame(g -> {
+            java.awt.Font helvetica = new java.awt.Font("Helvetica", java.awt.Font.BOLD, 13);
+            FontMetrics metrics = g.getFontMetrics(helvetica);
+
+            if (refresh) {
+                g.setColor(Color.black);
+                g.fillRect(0, 0, screenWidth, screenHeight);
+                refresh = false;
             }
-            try {
-                Thread.sleep(1000L);
-            } catch (Exception ignored) {
-            }
-        }
 
-        java.awt.Font helvetica = new java.awt.Font("Helvetica", java.awt.Font.BOLD, 13);
-        FontMetrics metrics = this.getFontMetrics(helvetica);
+            int y = (screenHeight / 2) - 18;
 
-        if (refresh) {
-            graphics.setColor(Color.black);
-            graphics.fillRect(0, 0, screenWidth, screenHeight);
-            refresh = false;
-        }
+            g.setColor(new Color(140, 17, 17));
+            g.drawRect((screenWidth / 2) - 152, y, 304, 34);
+            g.fillRect((screenWidth / 2) - 150, y + 2, percent * 3, 30);
 
-        int y = (screenHeight / 2) - 18;
+            g.setColor(Color.black);
+            g.fillRect(((screenWidth / 2) - 150) + (percent * 3), y + 2, 300 - (percent * 3), 30);
 
-        graphics.setColor(new Color(140, 17, 17));
-        graphics.drawRect((screenWidth / 2) - 152, y, 304, 34);
-        graphics.fillRect((screenWidth / 2) - 150, y + 2, percent * 3, 30);
-
-        graphics.setColor(Color.black);
-        graphics.fillRect(((screenWidth / 2) - 150) + (percent * 3), y + 2, 300 - (percent * 3), 30);
-
-        graphics.setFont(helvetica);
-        graphics.setColor(Color.white);
-        graphics.drawString(message, (screenWidth - metrics.stringWidth(message)) / 2, y + 22);
+            g.setFont(helvetica);
+            g.setColor(Color.white);
+            g.drawString(message, (screenWidth - metrics.stringWidth(message)) / 2, y + 22);
+        });
+        present();
     }
 
 }

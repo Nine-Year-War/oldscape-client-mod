@@ -255,7 +255,7 @@ public class OnDemand implements Runnable {
 
         this.game = game;
         running = true;
-        this.game.startThread(this, 2);
+        this.game.startThread(this, "ondemand", 2);
     }
 
     public int remaining() {

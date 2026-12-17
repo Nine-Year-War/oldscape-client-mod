@@ -1,13 +1,7 @@
-// Decompiled by Jad v1.5.8f. Copyright 2001 Pavel Kouznetsov.
-// Jad home page: http://www.kpdus.com/jad.html
-// Decompiler options: packimports(3) 
-// Source File Name:   signlink.java
-
 import java.io.*;
 import java.net.InetAddress;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.nio.file.Paths;
 
 public class Signlink implements Runnable {
 
@@ -46,9 +40,7 @@ public class Signlink implements Runnable {
 
         dnsreq = null;
         savereq = null;
-        Thread thread = new Thread(new Signlink());
-        thread.setDaemon(true);
-        thread.start();
+        Thread.ofPlatform().name("signlink").daemon().start(new Signlink());
 
         while (!active) {
             try {
@@ -83,25 +75,20 @@ public class Signlink implements Runnable {
     }
 
     public static int getuid(String s) {
-        Path path = Paths.get(s + "uid.dat");
+        Path path = Path.of(s + "uid.dat");
 
         try {
-            File file = new File(s + "uid.dat");
-
-            if (!file.exists() || (file.length() < 4L)) {
-                DataOutputStream out = new DataOutputStream(Files.newOutputStream(path));
-                out.writeInt((int) (Math.random() * 99999999D));
-                out.close();
+            if (!Files.exists(path) || (Files.size(path) < 4L)) {
+                try (DataOutputStream out = new DataOutputStream(Files.newOutputStream(path))) {
+                    out.writeInt((int) (Math.random() * 99999999D));
+                }
             }
-        } catch (Exception ignored) {
+        } catch (IOException ignored) {
         }
 
-        try {
-            DataInputStream in = new DataInputStream(Files.newInputStream(path));
-            int uid = in.readInt();
-            in.close();
-            return uid + 1;
-        } catch (Exception ignored) {
+        try (DataInputStream in = new DataInputStream(Files.newInputStream(path))) {
+            return in.readInt() + 1;
+        } catch (IOException ignored) {
             return 0;
         }
     }
@@ -191,11 +178,9 @@ public class Signlink implements Runnable {
                 dnsreq = null;
             } else if (savereq != null) {
                 if (savebuf != null) {
-                    try {
-                        FileOutputStream fileoutputstream = new FileOutputStream(cachedir + savereq);
-                        fileoutputstream.write(savebuf, 0, savelen);
-                        fileoutputstream.close();
-                    } catch (Exception ignored) {
+                    try (OutputStream out = Files.newOutputStream(Path.of(cachedir + savereq))) {
+                        out.write(savebuf, 0, savelen);
+                    } catch (IOException ignored) {
                     }
                 }
                 if (waveplay) {

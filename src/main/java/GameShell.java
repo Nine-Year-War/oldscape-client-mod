@@ -1,13 +1,10 @@
-// Decompiled by Jad v1.5.8f. Copyright 2001 Pavel Kouznetsov.
-// Jad home page: http://www.kpdus.com/jad.html
-// Decompiler options: packimports(3) 
-
 import javax.swing.*;
 import java.awt.*;
 import java.awt.event.*;
 import java.io.IOException;
+import java.lang.reflect.InvocationTargetException;
 
-public abstract class GameShell extends Canvas implements Runnable, MouseListener, MouseMotionListener, KeyListener, FocusListener, WindowListener {
+public abstract class GameShell extends Canvas implements Runnable, MouseListener, MouseMotionListener, KeyListener, FocusListener {
 
     public final long[] otim = new long[10];
     public final double[] frameTime = new double[100];
@@ -42,20 +39,31 @@ public abstract class GameShell extends Canvas implements Runnable, MouseListene
     public void init(int width, int height) {
         screenWidth = width;
         screenHeight = height;
-        setSize(width, height);
-        setPreferredSize(getSize());
-        frame = new GameFrame(this);
-        graphics = this.getGraphics();
-        startThread(this, 1);
-        requestFocus();
-        setFocusTraversalKeysEnabled(false);
-    }
 
-    public void initApplet(int width, int height) {
-        screenWidth = width;
-        screenHeight = height;
-        graphics = this.getGraphics();
-        startThread(this, 1);
+        // Swing components must be created and shown on the event dispatch thread.
+        try {
+            SwingUtilities.invokeAndWait(() -> {
+                setSize(width, height);
+                setPreferredSize(getSize());
+                setFocusTraversalKeysEnabled(false);
+                frame = new GameFrame(this);
+                frame.addWindowListener(new WindowAdapter() {
+                    @Override
+                    public void windowClosing(WindowEvent e) {
+                        destroy();
+                    }
+                });
+                graphics = getGraphics();
+                requestFocus();
+            });
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new IllegalStateException("Interrupted while creating the game window", e);
+        } catch (InvocationTargetException e) {
+            throw new IllegalStateException("Could not create the game window", e.getCause());
+        }
+
+        startThread(this, "game-loop", 1);
     }
 
     @Override
@@ -65,10 +73,6 @@ public abstract class GameShell extends Canvas implements Runnable, MouseListene
             this.addMouseMotionListener(this);
             this.addKeyListener(this);
             this.addFocusListener(this);
-
-            if (frame != null) {
-                frame.addWindowListener(this);
-            }
 
             drawProgress(0, "Loading...");
             load();
@@ -301,41 +305,15 @@ public abstract class GameShell extends Canvas implements Runnable, MouseListene
     public void keyPressed(KeyEvent e) {
         idleCycles = 0;
         int code = e.getKeyCode();
-        int value = e.getKeyChar();
-
-        if (value < 30) {
-            value = 0;
-        }
-
-        if (code == KeyEvent.VK_LEFT) {
-            value = 1;
-        } else if (code == KeyEvent.VK_RIGHT) {
-            value = 2;
-        } else if (code == KeyEvent.VK_UP) {
-            value = 3;
-        } else if (code == KeyEvent.VK_DOWN) {
-            value = 4;
-        } else if (code == KeyEvent.VK_CONTROL) {
-            value = 5;
-        } else if (code == KeyEvent.VK_BACK_SPACE) {
-            value = 8;
-        } else if (code == KeyEvent.VK_DELETE) {
-            value = 8;
-        } else if (code == KeyEvent.VK_TAB) {
-            value = 9;
-        } else if (code == KeyEvent.VK_ENTER) {
-            value = 10;
-        } else if ((code >= KeyEvent.VK_F1) && (code <= KeyEvent.VK_F12)) {
-            value = (1008 + code) - KeyEvent.VK_F1;
-        } else if (code == KeyEvent.VK_HOME) {
-            value = 1000;
-        } else if (code == KeyEvent.VK_END) {
-            value = 1001;
-        } else if (code == KeyEvent.VK_PAGE_UP) {
-            value = 1002;
-        } else if (code == KeyEvent.VK_PAGE_DOWN) {
-            value = 1003;
-        }
+        int value = switch (code) {
+            case KeyEvent.VK_HOME -> 1000;
+            case KeyEvent.VK_END -> 1001;
+            case KeyEvent.VK_PAGE_UP -> 1002;
+            case KeyEvent.VK_PAGE_DOWN -> 1003;
+            default -> ((code >= KeyEvent.VK_F1) && (code <= KeyEvent.VK_F12))
+                ? (1008 + code) - KeyEvent.VK_F1
+                : toActionKey(code, e.getKeyChar());
+        };
 
         if ((value > 0) && (value < 128)) {
             actionKey[value] = 1;
@@ -351,36 +329,29 @@ public abstract class GameShell extends Canvas implements Runnable, MouseListene
     public void keyReleased(KeyEvent e) {
         idleCycles = 0;
 
-        int code = e.getKeyCode();
-        char action = e.getKeyChar();
-
-        if (action < 30) {
-            action = 0;
-        }
-
-        if (code == KeyEvent.VK_LEFT) {
-            action = 1;
-        } else if (code == KeyEvent.VK_RIGHT) {
-            action = 2;
-        } else if (code == KeyEvent.VK_UP) {
-            action = 3;
-        } else if (code == KeyEvent.VK_DOWN) {
-            action = 4;
-        } else if (code == KeyEvent.VK_CONTROL) {
-            action = 5;
-        } else if (code == KeyEvent.VK_BACK_SPACE) {
-            action = 8;
-        } else if (code == KeyEvent.VK_DELETE) {
-            action = 8;
-        } else if (code == KeyEvent.VK_TAB) {
-            action = 9;
-        } else if (code == KeyEvent.VK_ENTER) {
-            action = 10;
-        }
+        int action = toActionKey(e.getKeyCode(), e.getKeyChar());
 
         if ((action > 0) && (action < 128)) {
             actionKey[action] = 0;
         }
+    }
+
+    /**
+     * Maps a key to the client's key value: arrows are 1-4, control 5, backspace/delete 8, tab 9 and
+     * enter 10. Any other key is its character, or 0 for control characters (below 30).
+     */
+    private static int toActionKey(int code, char keyChar) {
+        return switch (code) {
+            case KeyEvent.VK_LEFT -> 1;
+            case KeyEvent.VK_RIGHT -> 2;
+            case KeyEvent.VK_UP -> 3;
+            case KeyEvent.VK_DOWN -> 4;
+            case KeyEvent.VK_CONTROL -> 5;
+            case KeyEvent.VK_BACK_SPACE, KeyEvent.VK_DELETE -> 8;
+            case KeyEvent.VK_TAB -> 9;
+            case KeyEvent.VK_ENTER -> 10;
+            default -> (keyChar < 30) ? 0 : keyChar;
+        };
     }
 
     @Override
@@ -409,35 +380,6 @@ public abstract class GameShell extends Canvas implements Runnable, MouseListene
         for (int i = 0; i < 128; i++) {
             actionKey[i] = 0;
         }
-    }
-
-    @Override
-    public void windowActivated(WindowEvent e) {
-    }
-
-    @Override
-    public void windowClosed(WindowEvent e) {
-    }
-
-    @Override
-    public void windowClosing(WindowEvent e) {
-        destroy();
-    }
-
-    @Override
-    public void windowDeactivated(WindowEvent e) {
-    }
-
-    @Override
-    public void windowDeiconified(WindowEvent e) {
-    }
-
-    @Override
-    public void windowIconified(WindowEvent e) {
-    }
-
-    @Override
-    public void windowOpened(WindowEvent e) {
     }
 
     /**
@@ -471,10 +413,14 @@ public abstract class GameShell extends Canvas implements Runnable, MouseListene
      */
     public abstract void refresh();
 
-    public void startThread(Runnable runnable, int priority) {
-        Thread thread = new Thread(runnable);
-        thread.start();
-        thread.setPriority(priority);
+    /**
+     * Starts a named platform thread. Priority is clamped to the range {@link Thread} accepts.
+     */
+    public void startThread(Runnable runnable, String name, int priority) {
+        Thread.ofPlatform()
+            .name(name)
+            .priority(Math.clamp(priority, Thread.MIN_PRIORITY, Thread.MAX_PRIORITY))
+            .start(runnable);
     }
 
     public void drawProgress(int percent, String message) throws IOException {

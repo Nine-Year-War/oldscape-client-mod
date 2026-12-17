@@ -1,5 +1,4 @@
 import org.apache.commons.compress.compressors.bzip2.BZip2CompressorInputStream;
-import org.apache.commons.compress.utils.IOUtils;
 
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
@@ -47,9 +46,9 @@ public class BZip2 extends InputStream {
 
         try (BZip2CompressorInputStream in = new BZip2CompressorInputStream(new BZip2(src, off, len))) {
             if (tmp != null) {
-                IOUtils.copy(in, tmp);
+                in.transferTo(tmp);
             } else {
-                IOUtils.readFully(in, dst);
+                in.readNBytes(dst, 0, dst.length);
             }
         }
 

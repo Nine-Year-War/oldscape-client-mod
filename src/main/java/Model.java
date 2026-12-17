@@ -1,7 +1,3 @@
-// Decompiled by Jad v1.5.8f. Copyright 2001 Pavel Kouznetsov.
-// Jad home page: http://www.kpdus.com/jad.html
-// Decompiler options: packimports(3) 
-
 public class Model extends Entity {
 
     public static final Model EMPTY = new Model();
@@ -1352,7 +1348,7 @@ public class Model extends Entity {
      */
     public void applyTransform(int type, int[] labels, int x, int y, int z) {
         switch (type) {
-            case SeqSkeleton.OP_BASE:
+            case SeqSkeleton.OP_BASE -> {
                 int count = 0;
                 baseX = 0;
                 baseY = 0;
@@ -1378,8 +1374,8 @@ public class Model extends Entity {
                     baseY = y;
                     baseZ = z;
                 }
-                break;
-            case SeqSkeleton.OP_TRANSLATE:
+            }
+            case SeqSkeleton.OP_TRANSLATE -> {
                 for (int group : labels) {
                     if (group >= labelVertices.length) {
                         continue;
@@ -1391,8 +1387,8 @@ public class Model extends Entity {
                         vertexZ[v] += z;
                     }
                 }
-                break;
-            case SeqSkeleton.OP_ROTATE:
+            }
+            case SeqSkeleton.OP_ROTATE -> {
                 for (int label : labels) {
                     if (label >= labelVertices.length) {
                         continue;
@@ -1431,8 +1427,8 @@ public class Model extends Entity {
                         vertexZ[v] += baseZ;
                     }
                 }
-                break;
-            case SeqSkeleton.OP_SCALE:
+            }
+            case SeqSkeleton.OP_SCALE -> {
                 for (int label : labels) {
                     if (label >= labelVertices.length) {
                         continue;
@@ -1450,8 +1446,8 @@ public class Model extends Entity {
                         vertexZ[v] += baseZ;
                     }
                 }
-                break;
-            case SeqSkeleton.OP_ALPHA:
+            }
+            case SeqSkeleton.OP_ALPHA -> {
                 if ((labelFaces != null) && (faceAlpha != null)) {
                     for (int label : labels) {
                         if (label >= labelFaces.length) {
@@ -1469,7 +1465,7 @@ public class Model extends Entity {
                         }
                     }
                 }
-                break;
+            }
         }
     }
 

@@ -1,7 +1,3 @@
-// Decompiled by Jad v1.5.8f. Copyright 2001 Pavel Kouznetsov.
-// Jad home page: http://www.kpdus.com/jad.html
-// Decompiler options: packimports(3) 
-
 import java.util.Arrays;
 
 public class Scene {
@@ -428,10 +424,10 @@ public class Scene {
 
         if (tile != null) {
             for (int l = 0; l < tile.locCount; l++) {
-                if (!(tile.locs[l].entity instanceof Model)) {
+                if (!(tile.locs[l].entity instanceof Model model)) {
                     continue;
                 }
-                int height = ((Model) tile.locs[l].entity).objRaise;
+                int height = model.objRaise;
                 if (height > stackOffset) {
                     stackOffset = height;
                 }
@@ -1384,26 +1380,26 @@ public class Scene {
                 if (wall != null) {
                     if ((wall.typeA & DIRECTION_ALLOW_WALL_CORNER_TYPE[direction]) != 0) {
                         switch (wall.typeA) {
-                            case 16:
+                            case 16 -> {
                                 tile.checkLocSpans = 0b0011;
                                 tile.blockLocSpans = WALL_CORNER_TYPE_16_BLOCK_LOC_SPANS[direction];
                                 tile.inverseBlockLocSpans = 0b0011 - tile.blockLocSpans;
-                                break;
-                            case 32:
+                            }
+                            case 32 -> {
                                 tile.checkLocSpans = 0b0110;
                                 tile.blockLocSpans = WALL_CORNER_TYPE_32_BLOCK_LOC_SPANS[direction];
                                 tile.inverseBlockLocSpans = 0b0110 - tile.blockLocSpans;
-                                break;
-                            case 64:
+                            }
+                            case 64 -> {
                                 tile.checkLocSpans = 0b1100;
                                 tile.blockLocSpans = WALL_CORNER_TYPE_64_BLOCK_LOC_SPANS[direction];
                                 tile.inverseBlockLocSpans = 0b1100 - tile.blockLocSpans;
-                                break;
-                            case 128:
+                            }
+                            case 128 -> {
                                 tile.checkLocSpans = 0b1001;
                                 tile.blockLocSpans = WALL_CORNER_TYPE_128_BLOCK_LOC_SPANS[direction];
                                 tile.inverseBlockLocSpans = 0b1001 - tile.blockLocSpans;
-                                break;
+                            }
                         }
                     } else {
                         tile.checkLocSpans = 0;

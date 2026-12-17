@@ -1,16 +1,10 @@
-// Decompiled by Jad v1.5.8f. Copyright 2001 Pavel Kouznetsov.
-// Jad home page: http://www.kpdus.com/jad.html
-// Decompiler options: packimports(3) 
-
-import org.apache.commons.collections4.map.LRUMap;
-
 import java.io.IOException;
 
 public class SpotAnimType {
 
     public static int count;
     public static SpotAnimType[] instances;
-    public static LRUMap<Integer, Model> modelCache = new LRUMap<>(30);
+    public static LruCache<Integer, Model> modelCache = new LruCache<>(30);
 
     public static void unpack(FileArchive archive) throws IOException {
         Buffer buffer = new Buffer(archive.read("spotanim.dat"));

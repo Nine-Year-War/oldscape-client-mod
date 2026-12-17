@@ -1,7 +1,3 @@
-// Decompiled by Jad v1.5.8f. Copyright 2001 Pavel Kouznetsov.
-// Jad home page: http://www.kpdus.com/jad.html
-// Decompiler options: packimports(3) 
-
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
@@ -102,7 +98,7 @@ public class Connection implements Runnable {
             }
             if (!writer) {
                 writer = true;
-                shell.startThread(this, 3);
+                shell.startThread(this, "connection-writer", 3);
             }
             notify();
         }

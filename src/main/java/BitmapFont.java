@@ -359,49 +359,34 @@ public class BitmapFont {
     }
 
     public int evaluateTag(String s) {
-        switch (s) {
-            case "red":
-                return 0xff0000;
-            case "gre":
-                return 0xff00;
-            case "blu":
-                return 0xff;
-            case "yel":
-                return 0xffff00;
-            case "cya":
-                return 0xffff;
-            case "mag":
-                return 0xff00ff;
-            case "whi":
-                return 0xffffff;
-            case "bla":
-                return 0;
-            case "lre":
-                return 0xff9040;
-            case "dre":
-                return 0x800000;
-            case "dbl":
-                return 0x80;
-            case "or1":
-                return 0xffb000;
-            case "or2":
-                return 0xff7000;
-            case "or3":
-                return 0xff3000;
-            case "gr1":
-                return 0xc0ff00;
-            case "gr2":
-                return 0x80ff00;
-            case "gr3":
-                return 0x40ff00;
-            case "str":
+        return switch (s) {
+            case "red" -> 0xff0000;
+            case "gre" -> 0xff00;
+            case "blu" -> 0xff;
+            case "yel" -> 0xffff00;
+            case "cya" -> 0xffff;
+            case "mag" -> 0xff00ff;
+            case "whi" -> 0xffffff;
+            case "bla" -> 0;
+            case "lre" -> 0xff9040;
+            case "dre" -> 0x800000;
+            case "dbl" -> 0x80;
+            case "or1" -> 0xffb000;
+            case "or2" -> 0xff7000;
+            case "or3" -> 0xff3000;
+            case "gr1" -> 0xc0ff00;
+            case "gr2" -> 0x80ff00;
+            case "gr3" -> 0x40ff00;
+            case "str" -> {
                 strikethrough = true;
-                break;
-            case "end":
+                yield -1;
+            }
+            case "end" -> {
                 strikethrough = false;
-                break;
-        }
-        return -1;
+                yield -1;
+            }
+            default -> -1;
+        };
     }
 
     public void fillMaskedRect(byte[] mask, int x, int y, int w, int h, int rgb) {

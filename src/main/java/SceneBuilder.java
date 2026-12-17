@@ -1044,8 +1044,8 @@ public class SceneBuilder {
             if (scene.add(entity, level, x, z, heightmapAverage, width, height, yaw, bitset, info) && type.castShadow) {
                 Model model;
 
-                if (entity instanceof Model) {
-                    model = (Model) entity;
+                if (entity instanceof Model m) {
+                    model = m;
                 } else {
                     model = type.getModel(10, rotation, heightmapSW, heightmapSE, heightmapNE, heightmapNW, -1);
                 }

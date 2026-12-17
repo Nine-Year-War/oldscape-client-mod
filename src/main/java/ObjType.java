@@ -1,15 +1,9 @@
-// Decompiled by Jad v1.5.8f. Copyright 2001 Pavel Kouznetsov.
-// Jad home page: http://www.kpdus.com/jad.html
-// Decompiler options: packimports(3) 
-
-import org.apache.commons.collections4.map.LRUMap;
-
 import java.io.IOException;
 
 public class ObjType {
 
-    public static LRUMap<Integer, Image24> iconCache = new LRUMap<>(100);
-    public static LRUMap<Integer, Model> modelCache = new LRUMap<>(50);
+    public static LruCache<Integer, Image24> iconCache = new LruCache<>(100);
+    public static LruCache<Integer, Model> modelCache = new LruCache<>(50);
     public static ObjType[] recent;
     public static int recentPos;
     public static Buffer dat;

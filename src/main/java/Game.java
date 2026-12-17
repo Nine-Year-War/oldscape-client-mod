@@ -1,20 +1,16 @@
-// Decompiled by Jad v1.5.8f. Copyright 2001 Pavel Kouznetsov.
-// Jad home page: http://www.kpdus.com/jad.html
-// Decompiler options: packimports(3)
-
-import org.apache.commons.math3.random.ISAACRandom;
-
 import java.awt.*;
 import java.awt.event.KeyEvent;
 import java.io.DataInputStream;
 import java.io.EOFException;
 import java.io.IOException;
+import java.io.InputStream;
 import java.io.OutputStream;
 import java.math.BigInteger;
 import java.net.InetAddress;
 import java.net.Socket;
 import java.net.URI;
 import java.net.UnknownHostException;
+import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
 import java.util.zip.CRC32;
 
@@ -97,37 +93,62 @@ public class Game extends GameShell {
         LocType.lowmem = false;
     }
 
+    public static void setCustomParams(int nodeID, int portOffset, boolean lowmem, boolean members, int storeid) {
+        Game.nodeID = nodeID;
+        Game.portOffset = portOffset;
+        if (lowmem) {
+            setLowmem();
+        } else {
+            setHighmem();
+        }
+        Game.members = members;
+        Signlink.storeid = storeid;
+    }
+
+    public static void setDefaults() {
+        nodeID = 0;
+        portOffset = 0;
+        setHighmem();
+        members = true;
+        Signlink.storeid = 32;
+    }
+
     public static void main(String[] args) throws UnknownHostException {
         System.setProperty("java.net.preferIPv6Addresses", "true");
         System.out.println("RS2 user client - release #" + 317);
 
-        if (args.length != 5) {
-            System.out.println("Usage: node-id, port-offset, [lowmem/highmem], [free/members], storeid");
-            return;
-        }
+        if (args.length > 0) {
+            if (args.length != 5) {
+                System.out.println("Usage: node-id, port-offset, [lowmem/highmem], [free/members], storeid");
+                return;
+            }
 
-        nodeID = Integer.parseInt(args[0]);
-        portOffset = Integer.parseInt(args[1]);
+            nodeID = Integer.parseInt(args[0]);
+            portOffset = Integer.parseInt(args[1]);
 
-        if (args[2].equals("lowmem")) {
-            setLowmem();
-        } else if (args[2].equals("highmem")) {
-            setHighmem();
+            if (args[2].equals("lowmem")) {
+                setLowmem();
+            } else if (args[2].equals("highmem")) {
+                setHighmem();
+            } else {
+                System.out.println("Usage: node-id, port-offset, [lowmem/highmem], [free/members], storeid");
+                return;
+            }
+
+            if (args[3].equals("free")) {
+                members = false;
+            } else if (args[3].equals("members")) {
+                members = true;
+            } else {
+                System.out.println("Usage: node-id, port-offset, [lowmem/highmem], [free/members], storeid");
+                return;
+            }
+
+            Signlink.storeid = Integer.parseInt(args[4]);
         } else {
-            System.out.println("Usage: node-id, port-offset, [lowmem/highmem], [free/members], storeid");
-            return;
+            setDefaults();
         }
-
-        if (args[3].equals("free")) {
-            members = false;
-        } else if (args[3].equals("members")) {
-            members = true;
-        } else {
-            System.out.println("Usage: node-id, port-offset, [lowmem/highmem], [free/members], storeid");
-            return;
-        }
-
-        Signlink.storeid = Integer.parseInt(args[4]);
+        
         Signlink.startpriv();
 
         Game game = new Game();
@@ -350,7 +371,7 @@ public class Game extends GameShell {
      * The max allowable distance away from the sides of a currently grabbed scrollbar grip before stopping input.
      */
     public int scrollInputPadding;
-    public ISAACRandom randomIn;
+    public IsaacRandom randomIn;
     public Image24 imageMapedge;
     public String chatbackInput = "";
     public int daysSinceLastLogin;
@@ -1084,7 +1105,7 @@ public class Game extends GameShell {
             Censor.unpack(archiveWordenc);
 
             mouseRecorder = new MouseRecorder(this);
-            startThread(mouseRecorder = new MouseRecorder(this), 10);
+            startThread(mouseRecorder = new MouseRecorder(this), "mouse-recorder", 10);
 
             LocEntity.game = this;
             LocType.game = this;
@@ -1269,14 +1290,6 @@ public class Game extends GameShell {
     }
 
     @Override
-    public void startThread(Runnable runnable, int priority) {
-        if (priority > 10) {
-            priority = 10;
-        }
-        super.startThread(runnable, priority);
-    }
-
-    @Override
     public void drawProgress(int percent, String message) throws IOException {
         lastProgressPercent = percent;
         lastProgressMessage = message;
@@ -1338,10 +1351,10 @@ public class Game extends GameShell {
             drawProgress(20, "Connecting to web server");
 
             try {
-                DataInputStream in = openURL("crc" + (int) (Math.random() * 99999999D) + "-" + 317);
                 Buffer buffer = new Buffer(new byte[40]);
-                in.readFully(buffer.data, 0, 40);
-                in.close();
+                try (DataInputStream in = openURL("crc" + (int) (Math.random() * 99999999D) + "-" + 317)) {
+                    in.readFully(buffer.data, 0, 40);
+                }
 
                 for (int i = 0; i < 9; i++) {
                     archiveChecksum[i] = buffer.read32();
@@ -1602,18 +1615,7 @@ public class Game extends GameShell {
             if ((button == 1) && (menuSize > 0)) {
                 int action = menuAction[menuSize - 1];
                 switch (action) {
-                    case 632:
-                    case 78:
-                    case 867:
-                    case 431:
-                    case 53:
-                    case 74:
-                    case 454:
-                    case 539:
-                    case 493:
-                    case 847:
-                    case 447:
-                    case 1125: {
+                    case 632, 78, 867, 431, 53, 74, 454, 539, 493, 847, 447, 1125 -> {
                         int objSlot = menuParamA[menuSize - 1];
                         int interfaceID = menuParamB[menuSize - 1];
                         IfType iface = IfType.instances[interfaceID];
@@ -1634,7 +1636,6 @@ public class Game extends GameShell {
                             }
                             return;
                         }
-                        break;
                     }
                 }
             }
@@ -2474,8 +2475,8 @@ public class Game extends GameShell {
                 continue;
             }
 
-            if (entity instanceof NPCEntity) {
-                NPCType type = ((NPCEntity) entity).type;
+            if (entity instanceof NPCEntity npc) {
+                NPCType type = npc.type;
                 if (type.overrides != null) {
                     type = type.getOverrideType();
                 }
@@ -3751,7 +3752,7 @@ public class Game extends GameShell {
         if (!flameActive) {
             flamesThread = true;
             flameActive = true;
-            startThread(this, 2);
+            startThread(this, "title-flames", 2);
         }
     }
 
@@ -4601,44 +4602,43 @@ public class Game extends GameShell {
             try {
                 int lastPercent = 0;
 
-                DataInputStream in = openURL(fileName + expectedChecksum);
-                Buffer buffer = new Buffer(new byte[6]);
-                in.readFully(buffer.data, 0, 6);
-                buffer.position = 3;
+                try (DataInputStream in = openURL(fileName + expectedChecksum)) {
+                    Buffer buffer = new Buffer(new byte[6]);
+                    in.readFully(buffer.data, 0, 6);
+                    buffer.position = 3;
 
-                int fileSize = buffer.read24() + 6;
-                int totalRead = 6;
+                    int fileSize = buffer.read24() + 6;
+                    int totalRead = 6;
 
-                data = new byte[fileSize];
+                    data = new byte[fileSize];
 
-                System.arraycopy(buffer.data, 0, data, 0, 6);
+                    System.arraycopy(buffer.data, 0, data, 0, 6);
 
-                while (totalRead < fileSize) {
-                    int remaining = fileSize - totalRead;
+                    while (totalRead < fileSize) {
+                        int remaining = fileSize - totalRead;
 
-                    if (remaining > 1000) {
-                        remaining = 1000;
+                        if (remaining > 1000) {
+                            remaining = 1000;
+                        }
+
+                        int read = in.read(data, totalRead, remaining);
+
+                        if (read < 0) {
+                            error = "Length error: " + totalRead + "/" + fileSize;
+                            throw new IOException("EOF");
+                        }
+
+                        totalRead += read;
+
+                        int percent = (totalRead * 100) / fileSize;
+
+                        if (percent != lastPercent) {
+                            drawProgress(progress, "Loading " + caption + " - " + percent + "%");
+                        }
+
+                        lastPercent = percent;
                     }
-
-                    int read = in.read(data, totalRead, remaining);
-
-                    if (read < 0) {
-                        error = "Length error: " + totalRead + "/" + fileSize;
-                        throw new IOException("EOF");
-                    }
-
-                    totalRead += read;
-
-                    int percent = (totalRead * 100) / fileSize;
-
-                    if (percent != lastPercent) {
-                        drawProgress(progress, "Loading " + caption + " - " + percent + "%");
-                    }
-
-                    lastPercent = percent;
                 }
-
-                in.close();
 
                 try {
                     if (filestores[0] != null) {
@@ -4754,55 +4754,30 @@ public class Game extends GameShell {
         }
 
         switch (action) {
-            case 582:
-                sendUseObjOnNPC(c);
-                break;
-            case 234:
-                useGroundObjOption2(a, b, c);
-                break;
-            case 62:
+            case 582 -> sendUseObjOnNPC(c);
+            case 234 -> useGroundObjOption2(a, b, c);
+            case 62 -> {
                 if (interactWithLoc(c, a, b)) {
                     useObjOnLoc(a, b, c);
                 }
-                break;
-            case 511:
-                useObjOnGroundObj(a, b, c);
-                break;
-            case 74:
-                useObjOption0(a, b, c);
-                break;
-            case 315:
-                useButton(b);
-                break;
-            case 561:
-                usePlayerOption0(c);
-                break;
-            case 20:
-                useNPCOption0(c);
-                break;
-            case 779:
-                usePlayerOption1(c);
-                break;
-            case 516:
-                useWalkHereOption(a, b);
-                break;
-            case 1062:
-                useLocOption4(a, b, c);
-                break;
-            case 679:
+            }
+            case 511 -> useObjOnGroundObj(a, b, c);
+            case 74 -> useObjOption0(a, b, c);
+            case 315 -> useButton(b);
+            case 561 -> usePlayerOption0(c);
+            case 20 -> useNPCOption0(c);
+            case 779 -> usePlayerOption1(c);
+            case 516 -> useWalkHereOption(a, b);
+            case 1062 -> useLocOption4(a, b, c);
+            case 679 -> {
                 if (!pressedContinueOption) {
                     out.writeOp(40);
                     out.write16(b);
                     pressedContinueOption = true;
                 }
-                break;
-            case 431:
-                useInventoryOption3(a, b, c);
-                break;
-            case 337:
-            case 42:
-            case 792:
-            case 322: {
+            }
+            case 431 -> useInventoryOption3(a, b, c);
+            case 337, 42, 792, 322 -> {
                 String ption = menuOption[optionID];
                 int tag = ption.indexOf("@whi@");
                 if (tag != -1) {
@@ -4821,16 +4796,10 @@ public class Game extends GameShell {
                         removeIgnore(name);
                     }
                 }
-                break;
             }
-            case 53:
-                useInventoryOption4(a, b, c);
-                break;
-            case 539:
-                useObjOption2(a, b, c);
-                break;
-            case 484:
-            case 6: {
+            case 53 -> useInventoryOption4(a, b, c);
+            case 539 -> useObjOption2(a, b, c);
+            case 484, 6 -> {
                 String option = menuOption[optionID];
                 int tag = option.indexOf("@whi@");
 
@@ -4838,137 +4807,68 @@ public class Game extends GameShell {
                     option = option.substring(tag + 5).trim();
                     acceptPlayerRequest(action, StringUtil.formatName(StringUtil.fromBase37(StringUtil.toBase37(option))));
                 }
-                break;
             }
-            case 870:
-                useObjOnObj(a, b, c);
-                break;
-            case 847:
-                useObjOption4(a, b, c);
-                break;
-            case 626:
+            case 870 -> useObjOnObj(a, b, c);
+            case 847 -> useObjOption4(a, b, c);
+            case 626 -> {
                 selectSpell(b);
                 return;
-            case 78:
-                useInventoryOption1(a, b, c);
-                break;
-            case 27:
-                usePlayerOption2(c);
-                break;
-            case 213:
-                useGroundObjOption4(a, b, c);
-                break;
-            case 632:
-                useInventoryOption0(a, b, c);
-                break;
-            case 493:
-                useObjOption3(a, b, c);
-                break;
-            case 652:
-                useGroundObjOption0(a, b, c);
-                break;
-            case 94:
-                castSpellOnGroundObj(a, b, c);
-                break;
-            case 646:
-                useSelectOption(b);
-                break;
-            case 225:
-                useNPCOption2(c);
-                break;
-            case 965:
-                useNPCOption3(c);
-                break;
-            case 413:
-                castSpellOnNPC(c);
-                break;
-            case 200:
-                closeInterfaces();
-                break;
-            case 1025:
-                examineNPC(c);
-                break;
-            case 900:
-                useLocOption1(a, b, c);
-                break;
-            case 412:
-                useNPCOption1(c);
-                break;
-            case 365:
-                castSpellOnPlayer(c);
-                break;
-            case 729:
-                usePlayerOption4(c);
-                break;
-            case 577:
-                usePlayerOption3(c);
-                break;
-            case 956:
+            }
+            case 78 -> useInventoryOption1(a, b, c);
+            case 27 -> usePlayerOption2(c);
+            case 213 -> useGroundObjOption4(a, b, c);
+            case 632 -> useInventoryOption0(a, b, c);
+            case 493 -> useObjOption3(a, b, c);
+            case 652 -> useGroundObjOption0(a, b, c);
+            case 94 -> castSpellOnGroundObj(a, b, c);
+            case 646 -> useSelectOption(b);
+            case 225 -> useNPCOption2(c);
+            case 965 -> useNPCOption3(c);
+            case 413 -> castSpellOnNPC(c);
+            case 200 -> closeInterfaces();
+            case 1025 -> examineNPC(c);
+            case 900 -> useLocOption1(a, b, c);
+            case 412 -> useNPCOption1(c);
+            case 365 -> castSpellOnPlayer(c);
+            case 729 -> usePlayerOption4(c);
+            case 577 -> usePlayerOption3(c);
+            case 956 -> {
                 if (interactWithLoc(c, a, b)) {
                     castSpellOnLoc(a, b, c);
                 }
-                break;
-            case 567:
-                useGroundObjOption1(a, b, c);
-                break;
-            case 867:
-                useInventoryOption2(a, b, c);
-                break;
-            case 543:
-                castSpellOnObj(a, b, c);
-                break;
-            case 606: {
+            }
+            case 567 -> useGroundObjOption1(a, b, c);
+            case 867 -> useInventoryOption2(a, b, c);
+            case 543 -> castSpellOnObj(a, b, c);
+            case 606 -> {
                 String option = menuOption[optionID];
                 int tag = option.indexOf("@whi@");
                 if (tag != -1) {
                     useReportAbuseOption(option.substring(tag + 5).trim());
                 }
-                break;
             }
-            case 491:
-                useObjOnPlayer(c);
-                break;
-            case 639: {
+            case 491 -> useObjOnPlayer(c);
+            case 639 -> {
                 String option = menuOption[optionID];
                 int tag = option.indexOf("@whi@");
                 if (tag != -1) {
                     promptMessageFriend(StringUtil.toBase37(option.substring(tag + 5).trim()));
                 }
-                break;
             }
-            case 454:
-                useObjOption1(a, b, c);
-                break;
-            case 478:
-                useNPCOption4(c);
-                break;
-            case 113:
-                useLocOption2(a, b, c);
-                break;
-            case 872:
-                useLocOption3(a, b, c);
-                break;
-            case 502:
-                useLocOption0(a, b, c);
-                break;
-            case 1125:
-                examineInventoryObj(a, b, c);
-                break;
-            case 169:
-                useToggleOption(b);
-                break;
-            case 447:
+            case 454 -> useObjOption1(a, b, c);
+            case 478 -> useNPCOption4(c);
+            case 113 -> useLocOption2(a, b, c);
+            case 872 -> useLocOption3(a, b, c);
+            case 502 -> useLocOption0(a, b, c);
+            case 1125 -> examineInventoryObj(a, b, c);
+            case 169 -> useToggleOption(b);
+            case 447 -> {
                 selectObj(a, b, c);
                 return;
-            case 1226:
-                examineLoc(c);
-                break;
-            case 244:
-                useGroundObjOption3(a, b, c);
-                break;
-            case 1448:
-                examineObj(c);
-                break;
+            }
+            case 1226 -> examineLoc(c);
+            case 244 -> useGroundObjOption3(a, b, c);
+            case 1448 -> examineObj(c);
         }
 
         objSelected = 0;
@@ -7019,26 +6919,26 @@ public class Game extends GameShell {
 
                 login.write(out.data, 0, out.position);
 
-                out.random = new ISAACRandom(seed);
+                out.random = new IsaacRandom(seed);
                 for (int i = 0; i < 4; i++) {
                     seed[i] += 50;
                 }
-                randomIn = new ISAACRandom(seed);
+                randomIn = new IsaacRandom(seed);
 
                 connection.write(login.data, 0, login.position);
                 response = connection.read();
             }
 
             switch (response) {
-                case 1:
+                case 1 -> {
                     try {
                         Thread.sleep(2000L);
                     } catch (Exception ignored) {
                     }
                     login(username, password, reconnect);
                     return;
-
-                case 2:
+                }
+                case 2 -> {
                     rights = connection.read();
                     flagged = connection.read() == 1;
                     prevMousePressTime = 0L;
@@ -7122,68 +7022,68 @@ public class Game extends GameShell {
                     }
                     prepareGameScreen();
                     return;
-
-                case 3:
+                }
+                case 3 -> {
                     loginMessage0 = "";
                     loginMessage1 = "Invalid username or password.";
                     return;
-
-                case 4:
+                }
+                case 4 -> {
                     loginMessage0 = "Your account has been disabled.";
                     loginMessage1 = "Please check your message-centre for details.";
                     return;
-
-                case 5:
+                }
+                case 5 -> {
                     loginMessage0 = "Your account is already logged in.";
                     loginMessage1 = "Try again in 60 secs...";
                     return;
-
-                case 6:
+                }
+                case 6 -> {
                     loginMessage0 = "RuneScape has been updated!";
                     loginMessage1 = "Please reload this page.";
                     return;
-
-                case 7:
+                }
+                case 7 -> {
                     loginMessage0 = "This world is full.";
                     loginMessage1 = "Please use a different world.";
                     return;
-
-                case 8:
+                }
+                case 8 -> {
                     loginMessage0 = "Unable to connect.";
                     loginMessage1 = "Login server offline.";
                     return;
-
-                case 9:
+                }
+                case 9 -> {
                     loginMessage0 = "Login limit exceeded.";
                     loginMessage1 = "Too many connections from your address.";
                     return;
-
-                case 10:
+                }
+                case 10 -> {
                     loginMessage0 = "Unable to connect.";
                     loginMessage1 = "Bad session id.";
                     return;
-
-                case 11:
+                }
+                case 11 -> {
                     loginMessage0 = "Login server rejected session.";
                     loginMessage1 = "Please try again.";
                     return;
-
-                case 12:
+                }
+                case 12 -> {
                     loginMessage0 = "You need a members account to login to this world.";
                     loginMessage1 = "Please subscribe, or use a different world.";
                     return;
-
-                case 13:
+                }
+                case 13 -> {
                     loginMessage0 = "Could not complete login.";
                     loginMessage1 = "Please try using a different world.";
                     return;
-
-                case 14:
+                }
+                case 14 -> {
                     loginMessage0 = "The server is being updated.";
                     loginMessage1 = "Please wait 1 minute and try again.";
                     return;
-
-                case 15:
+                }
+                case 15 -> {
                     ingame = true;
                     out.position = 0;
                     in.position = 0;
@@ -7198,23 +7098,23 @@ public class Game extends GameShell {
                     menuVisible = false;
                     sceneLoadStartTime = System.currentTimeMillis();
                     return;
-
-                case 16:
+                }
+                case 16 -> {
                     loginMessage0 = "Login attempts exceeded.";
                     loginMessage1 = "Please wait 1 minute and try again.";
                     return;
-
-                case 17:
+                }
+                case 17 -> {
                     loginMessage0 = "You are standing in a members-only area.";
                     loginMessage1 = "To play on this world move to a free area first";
                     return;
-
-                case 20:
+                }
+                case 20 -> {
                     loginMessage0 = "Invalid loginserver requested";
                     loginMessage1 = "Please try using a different world.";
                     return;
-
-                case 21:
+                }
+                case 21 -> {
                     for (int remaining = connection.read(); remaining >= 0; remaining--) {
                         loginMessage0 = "You have only just left another world";
                         loginMessage1 = "Your profile will be transferred in: " + remaining + " seconds";
@@ -7227,8 +7127,8 @@ public class Game extends GameShell {
                     }
                     login(username, password, reconnect);
                     return;
-
-                case -1:
+                }
+                case -1 -> {
                     if (lastResponse == 0) {
                         if (loginAttempts < 2) {
                             try {
@@ -7245,13 +7145,12 @@ public class Game extends GameShell {
                         loginMessage0 = "No response from server";
                         loginMessage1 = "Please try using a different world.";
                     }
-                    break;
-
-                default:
+                }
+                default -> {
                     System.out.println("response:" + response);
                     loginMessage0 = "Unexpected server response";
                     loginMessage1 = "Please try using a different world.";
-                    break;
+                }
             }
         } catch (IOException _ex) {
             loginMessage0 = "";
@@ -9220,7 +9119,7 @@ public class Game extends GameShell {
                 int x3 = -1, y3 = -1;
 
                 switch (occluder.type) {
-                    case 1: {
+                    case 1 -> {
                         color = 0x00FF00;
                         project(occluder.minX, occluder.minY, occluder.minZ);
                         x0 = projectX;
@@ -9234,9 +9133,8 @@ public class Game extends GameShell {
                         project(occluder.minX, occluder.maxY, occluder.maxZ);
                         x3 = projectX;
                         y3 = projectY;
-                        break;
                     }
-                    case 2: {
+                    case 2 -> {
                         color = 0x00FF00;
                         project(occluder.minX, occluder.minY, occluder.minZ);
                         x0 = projectX;
@@ -9250,9 +9148,9 @@ public class Game extends GameShell {
                         project(occluder.maxX, occluder.maxY, occluder.minZ);
                         x3 = projectX;
                         y3 = projectY;
-                        break;
                     }
-                    case 4: {// Ground on XZ plane
+                    case 4 -> {
+                        // Ground on XZ plane
                         color = 0xFFFF00;
                         project(occluder.minX, occluder.minY, occluder.minZ);
                         x0 = projectX;
@@ -9266,7 +9164,6 @@ public class Game extends GameShell {
                         project(occluder.maxX, occluder.minY, occluder.maxZ);
                         x3 = projectX;
                         y3 = projectY;
-                        break;
                     }
                 }
 
@@ -10197,9 +10094,9 @@ public class Game extends GameShell {
         }
         jaggrabSocket = openSocket(43595);
         jaggrabSocket.setSoTimeout(10000);
-        java.io.InputStream in = jaggrabSocket.getInputStream();
+        InputStream in = jaggrabSocket.getInputStream();
         OutputStream out = jaggrabSocket.getOutputStream();
-        out.write(("JAGGRAB /" + s + "\n\n").getBytes());
+        out.write(("JAGGRAB /" + s + "\n\n").getBytes(StandardCharsets.US_ASCII));
         return new DataInputStream(in);
     }
 
@@ -10466,39 +10363,17 @@ public class Game extends GameShell {
 
     public void readZonePacket(int code) {
         switch (code) {
-            case PacketIn.OBJ_ADD:
-                readObjAdd();
-                break;
-            case PacketIn.OBJ_REVEAL:
-                readObjReveal();
-                break;
-            case PacketIn.OBJ_COUNT:
-                readObjCount();
-                break;
-            case PacketIn.OBJ_DEL:
-                readObjDelete();
-                break;
-            case PacketIn.LOC_ADD:
-                readLocAdd();
-                break;
-            case PacketIn.LOC_CHANGE:
-                readLocChange();
-                break;
-            case PacketIn.LOC_DEL:
-                readLocDelete();
-                break;
-            case PacketIn.LOC_PLAYER:
-                readLocPlayer();
-                break;
-            case PacketIn.MAP_ANIM:
-                readMapAnim();
-                break;
-            case PacketIn.MAP_SOUND:
-                readMapSound();
-                break;
-            case PacketIn.MAP_PROJECTILE:
-                readMapProjectile();
-                break;
+            case PacketIn.OBJ_ADD -> readObjAdd();
+            case PacketIn.OBJ_REVEAL -> readObjReveal();
+            case PacketIn.OBJ_COUNT -> readObjCount();
+            case PacketIn.OBJ_DEL -> readObjDelete();
+            case PacketIn.LOC_ADD -> readLocAdd();
+            case PacketIn.LOC_CHANGE -> readLocChange();
+            case PacketIn.LOC_DEL -> readLocDelete();
+            case PacketIn.LOC_PLAYER -> readLocPlayer();
+            case PacketIn.MAP_ANIM -> readMapAnim();
+            case PacketIn.MAP_SOUND -> readMapSound();
+            case PacketIn.MAP_PROJECTILE -> readMapProjectile();
         }
     }
 
@@ -11190,273 +11065,84 @@ public class Game extends GameShell {
             bytesIn += packetSize;
 
             switch (packetType) {
-                case PacketIn.SYNC_PLAYERS:
-                    readSyncPlayers();
-                    break;
-
-                case PacketIn.LAST_LOGIN_INFO:
-                    readLastLoginInfo();
-                    break;
-
-                case PacketIn.ZONE_CLEAR:
-                    readZoneClear();
-                    break;
-
-                case PacketIn.IF_SETPLAYERHEAD:
-                    readIfSetPlayerHead();
-                    break;
-
-                case PacketIn.CAM_RESET:
-                    readCameraReset();
-                    break;
-
-                case PacketIn.INV_CLEAR:
-                    readInventoryClear();
-                    break;
-
-                case PacketIn.IGNORE_LIST:
-                    readIgnoreList();
-                    break;
-
-                case PacketIn.CAM_SETPOS:
-                    readCameraSetPos();
-                    break;
-
-                case PacketIn.CAM_LOOKAT:
-                    readCameraLookAt();
-                    break;
-
-                case PacketIn.UPDATE_STAT:
-                    readUpdateStat();
-                    break;
-
-                case PacketIn.IF_TAB:
-                    readIfTab();
-                    break;
-
-                case PacketIn.MIDI_SONG:
-                    readMidiSong();
-                    break;
-
-                case PacketIn.MIDI_JINGLE:
-                    readMidiJingle();
-                    break;
-
-                case PacketIn.LOGOUT:
-                    logout();
-                    break;
-
-                case PacketIn.IF_SETPOSITION:
-                    readIfSetPosition();
-                    break;
-
-                case PacketIn.REBUILD_REGION:
-                case PacketIn.REBUILD_REGION_INSTANCE:
-                    readRebuildRegion();
-                    break;
-
-                case PacketIn.IF_VIEWPORT_OVERLAY:
-                    readIfViewportOverlay();
-                    break;
-
-                case PacketIn.MINIMAP_TOGGLE:
-                    minimapState = in.readU8();
-                    break;
-
-                case PacketIn.IF_SETNPCHEAD:
-                    readIfSetNPCHead();
-                    break;
-
-                case PacketIn.UPDATE_REBOOT_TIMER:
-                    systemUpdateTimer = in.readU16LE() * 30;
-                    break;
-
-                case PacketIn.ZONE_UPDATE:
-                    readZoneUpdate();
-                    break;
-
-                case PacketIn.CAM_SHAKE:
-                    readCameraShake();
-                    break;
-
-                case PacketIn.SYNTH_SOUND:
-                    readSynthSound();
-                    break;
-
-                case PacketIn.SET_PLAYER_OP:
-                    readSetPlayerOp();
-                    break;
-
-                case PacketIn.CLEAR_MAP_FLAG:
-                    flagSceneTileX = 0;
-                    break;
-
-                case PacketIn.MESSAGE_GAME:
-                    readMessageGame();
-                    break;
-
-                case PacketIn.RESET_ANIMS:
-                    resetAnimations();
-                    break;
-
-                case PacketIn.FRIEND_STATUS:
-                    readFriendStatus();
-                    break;
-
-                case PacketIn.UPDATE_RUNENERGY:
-                    readUpdateRunEnergy();
-                    break;
-
-                case PacketIn.HINT_ARROW:
-                    readHintArrow();
-                    break;
-
-                case PacketIn.IF_VIEWPORT_AND_SIDEBAR:
-                    readIfViewportAndSidebar();
-                    break;
-
-                case PacketIn.IF_SETSCROLLPOS:
-                    readIfSetScrollPos();
-                    break;
-
-                case PacketIn.RESET_CLIENT_VARCACHE:
-                    restoreVarCache();
-                    break;
-
-                case PacketIn.MESSAGE_PUBLIC:
-                    readMessagePublic();
-                    break;
-
-                case PacketIn.ZONE_BASE:
+                case PacketIn.SYNC_PLAYERS -> readSyncPlayers();
+                case PacketIn.LAST_LOGIN_INFO -> readLastLoginInfo();
+                case PacketIn.ZONE_CLEAR -> readZoneClear();
+                case PacketIn.IF_SETPLAYERHEAD -> readIfSetPlayerHead();
+                case PacketIn.CAM_RESET -> readCameraReset();
+                case PacketIn.INV_CLEAR -> readInventoryClear();
+                case PacketIn.IGNORE_LIST -> readIgnoreList();
+                case PacketIn.CAM_SETPOS -> readCameraSetPos();
+                case PacketIn.CAM_LOOKAT -> readCameraLookAt();
+                case PacketIn.UPDATE_STAT -> readUpdateStat();
+                case PacketIn.IF_TAB -> readIfTab();
+                case PacketIn.MIDI_SONG -> readMidiSong();
+                case PacketIn.MIDI_JINGLE -> readMidiJingle();
+                case PacketIn.LOGOUT -> logout();
+                case PacketIn.IF_SETPOSITION -> readIfSetPosition();
+                case PacketIn.REBUILD_REGION, PacketIn.REBUILD_REGION_INSTANCE -> readRebuildRegion();
+                case PacketIn.IF_VIEWPORT_OVERLAY -> readIfViewportOverlay();
+                case PacketIn.MINIMAP_TOGGLE -> minimapState = in.readU8();
+                case PacketIn.IF_SETNPCHEAD -> readIfSetNPCHead();
+                case PacketIn.UPDATE_REBOOT_TIMER -> systemUpdateTimer = in.readU16LE() * 30;
+                case PacketIn.ZONE_UPDATE -> readZoneUpdate();
+                case PacketIn.CAM_SHAKE -> readCameraShake();
+                case PacketIn.SYNTH_SOUND -> readSynthSound();
+                case PacketIn.SET_PLAYER_OP -> readSetPlayerOp();
+                case PacketIn.CLEAR_MAP_FLAG -> flagSceneTileX = 0;
+                case PacketIn.MESSAGE_GAME -> readMessageGame();
+                case PacketIn.RESET_ANIMS -> resetAnimations();
+                case PacketIn.FRIEND_STATUS -> readFriendStatus();
+                case PacketIn.UPDATE_RUNENERGY -> readUpdateRunEnergy();
+                case PacketIn.HINT_ARROW -> readHintArrow();
+                case PacketIn.IF_VIEWPORT_AND_SIDEBAR -> readIfViewportAndSidebar();
+                case PacketIn.IF_SETSCROLLPOS -> readIfSetScrollPos();
+                case PacketIn.RESET_CLIENT_VARCACHE -> restoreVarCache();
+                case PacketIn.MESSAGE_PUBLIC -> readMessagePublic();
+                case PacketIn.ZONE_BASE -> {
                     baseZ = in.readU8C();
                     baseX = in.readU8C();
-                    break;
-
-                case PacketIn.TAB_HINT:
-                    readTabHint();
-                    break;
-
-                case PacketIn.IF_SETOBJECT:
-                    readIfSetObject();
-                    break;
-
-                case PacketIn.IF_SETHIDE:
-                    readIfSetHide();
-                    break;
-
-                case PacketIn.IF_STOPANIM:
-                    readIfStopAnim();
-                    break;
-
-                case PacketIn.IF_SETTEXT:
-                    readIfSetText();
-                    break;
-
-                case PacketIn.CHAT_FILTER_SETTINGS:
-                    readChatFilterSettings();
-                    break;
-
-                case PacketIn.UPDATE_RUNWEIGHT:
-                    readUpdateRunWeight();
-                    break;
-
-                case PacketIn.IF_SETMODEL:
-                    readIfSetModel();
-                    break;
-
-                case PacketIn.IF_SETCOLOR:
-                    readIfSetColor();
-                    break;
-
-                case PacketIn.UPDATE_INV_FULL:
-                    readUpdateInvFull();
-                    break;
-
-                case PacketIn.IF_SETANGLE:
-                    readIfSetAngle();
-                    break;
-
-                case PacketIn.FRIENDLIST_LOADED:
+                }
+                case PacketIn.TAB_HINT -> readTabHint();
+                case PacketIn.IF_SETOBJECT -> readIfSetObject();
+                case PacketIn.IF_SETHIDE -> readIfSetHide();
+                case PacketIn.IF_STOPANIM -> readIfStopAnim();
+                case PacketIn.IF_SETTEXT -> readIfSetText();
+                case PacketIn.CHAT_FILTER_SETTINGS -> readChatFilterSettings();
+                case PacketIn.UPDATE_RUNWEIGHT -> readUpdateRunWeight();
+                case PacketIn.IF_SETMODEL -> readIfSetModel();
+                case PacketIn.IF_SETCOLOR -> readIfSetColor();
+                case PacketIn.UPDATE_INV_FULL -> readUpdateInvFull();
+                case PacketIn.IF_SETANGLE -> readIfSetAngle();
+                case PacketIn.FRIENDLIST_LOADED -> {
                     friendlistStatus = in.readU8();
                     redrawSidebar = true;
-                    break;
-
-                case PacketIn.LOCAL_PLAYER:
+                }
+                case PacketIn.LOCAL_PLAYER -> {
                     isMember = in.readU8A();
                     localPID = in.readU16LEA();
-                    break;
-
-                case PacketIn.SYNC_NPCS:
-                    readSyncNPCs();
-                    break;
-
-                case PacketIn.INPUT_AMOUNT:
-                    openChatInput(1);
-                    break;
-
-                case PacketIn.INPUT_NAME:
-                    openChatInput(2);
-                    break;
-
-                case PacketIn.IF_VIEWPORT:
-                    readViewportInterface();
-                    break;
-
-                case PacketIn.IF_CHAT_STICKY:
+                }
+                case PacketIn.SYNC_NPCS -> readSyncNPCs();
+                case PacketIn.INPUT_AMOUNT -> openChatInput(1);
+                case PacketIn.INPUT_NAME -> openChatInput(2);
+                case PacketIn.IF_VIEWPORT -> readViewportInterface();
+                case PacketIn.IF_CHAT_STICKY -> {
                     stickyChatInterfaceID = in.read16LEA();
                     redrawChatback = true;
-                    break;
-
-                case PacketIn.VARP_LARGE:
-                    readVarpLarge();
-                    break;
-
-                case PacketIn.VARP_SMALL:
-                    readVarpSmall();
-                    break;
-
-                case PacketIn.MULTIZONE:
-                    multizone = in.readU8();
-                    break;
-
-                case PacketIn.IF_SETANIM:
-                    readIfSetAnim();
-                    break;
-
-                case PacketIn.IF_CLOSE:
-                    openViewportInterface(-1);
-                    break;
-
-                case PacketIn.UPDATE_INV_PARTIAL:
-                    readUpdateInvPartial();
-                    break;
-
-                case PacketIn.TAB_SELECTED:
-                    readTabSelected();
-                    break;
-
-                case PacketIn.IF_CHAT:
-                    readIfChat();
-                    break;
-
-                case PacketIn.OBJ_ADD:
-                case PacketIn.OBJ_REVEAL:
-                case PacketIn.OBJ_COUNT:
-                case PacketIn.OBJ_DEL:
-                case PacketIn.LOC_ADD:
-                case PacketIn.LOC_CHANGE:
-                case PacketIn.LOC_DEL:
-                case PacketIn.MAP_SOUND:
-                case PacketIn.LOC_PLAYER:
-                case PacketIn.MAP_ANIM:
-                case PacketIn.MAP_PROJECTILE:
-                    readZonePacket(packetType);
-                    break;
-
-                default:
+                }
+                case PacketIn.VARP_LARGE -> readVarpLarge();
+                case PacketIn.VARP_SMALL -> readVarpSmall();
+                case PacketIn.MULTIZONE -> multizone = in.readU8();
+                case PacketIn.IF_SETANIM -> readIfSetAnim();
+                case PacketIn.IF_CLOSE -> openViewportInterface(-1);
+                case PacketIn.UPDATE_INV_PARTIAL -> readUpdateInvPartial();
+                case PacketIn.TAB_SELECTED -> readTabSelected();
+                case PacketIn.IF_CHAT -> readIfChat();
+                case PacketIn.OBJ_ADD, PacketIn.OBJ_REVEAL, PacketIn.OBJ_COUNT, PacketIn.OBJ_DEL, PacketIn.LOC_ADD, PacketIn.LOC_CHANGE, PacketIn.LOC_DEL, PacketIn.MAP_SOUND, PacketIn.LOC_PLAYER, PacketIn.MAP_ANIM, PacketIn.MAP_PROJECTILE -> readZonePacket(packetType);
+                default -> {
                     Signlink.reporterror("T1 (Unhandled Packet Type) - " + packetType + "," + packetSize + " - " + lastPacketType1 + "," + lastPacketType2);
                     logout();
-                    break;
+                }
             }
 
             packetType = -1;
@@ -12561,19 +12247,11 @@ public class Game extends GameShell {
             int adjustment = (int) (((Math.random() * (double) ((cameraModifierJitter[type] * 2) + 1)) - (double) cameraModifierJitter[type]) + (Math.sin((double) cameraModifierCycle[type] * ((double) cameraModifierWobbleSpeed[type] / 100D)) * (double) cameraModifierWobbleScale[type]));
 
             switch (type) {
-                case 0:
-                    this.cameraX += adjustment;
-                    break;
-                case 1:
-                    this.cameraY += adjustment;
-                    break;
-                case 2:
-                    this.cameraZ += adjustment;
-                    break;
-                case 3:
-                    this.cameraYaw = (this.cameraYaw + adjustment) & 0x7ff;
-                    break;
-                case 4:
+                case 0 -> this.cameraX += adjustment;
+                case 1 -> this.cameraY += adjustment;
+                case 2 -> this.cameraZ += adjustment;
+                case 3 -> this.cameraYaw = (this.cameraYaw + adjustment) & 0x7ff;
+                case 4 -> {
                     this.cameraPitch += adjustment;
                     if (this.cameraPitch < 128) {
                         this.cameraPitch = 128;
@@ -12581,7 +12259,7 @@ public class Game extends GameShell {
                     if (this.cameraPitch > 383) {
                         this.cameraPitch = 383;
                     }
-                    break;
+                }
             }
         }
     }

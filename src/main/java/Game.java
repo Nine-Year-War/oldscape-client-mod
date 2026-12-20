@@ -491,7 +491,15 @@ public class Game extends GameShell {
     public int[] menuParamB = new int[500];
     public int[] menuAction = new int[500];
     public int[] menuParamC = new int[500];
-    public Image24[] imageHeadicons = new Image24[20];
+    /**
+     * Indexed by 317 slot: player head icon bits, hint arrows (2 and 7) and the multi-combat icon (1).
+     * Entries can be null; see {@link HeadIcons}.
+     */
+    public Image24[] imageHeadicons = new Image24[HeadIcons.SLOTS];
+    /**
+     * Indexed by an NPC definition's head icon number. Entries can be null.
+     */
+    public Image24[] imageNpcHeadicons = new Image24[HeadIcons.SLOTS];
 
     public boolean redrawSideicons = false;
     public int systemUpdateTimer;
@@ -730,7 +738,7 @@ public class Game extends GameShell {
 
         if (Signlink.cache_dat != null) {
             for (int i = 0; i < 5; i++) {
-                filestores[i] = new FileStore(500000, Signlink.cache_dat, Signlink.cache_idx[i], i + 1);
+                filestores[i] = new FileStore(MAX_CACHE_FILE_SIZE, Signlink.cache_dat, Signlink.cache_idx[i], i + 1);
             }
         }
 
@@ -959,13 +967,8 @@ public class Game extends GameShell {
             } catch (Exception ignored) {
                 // Expected: the loop stops at the first sprite the archive does not have.
             }
-            try {
-                for (int i = 0; i < 20; i++) {
-                    imageHeadicons[i] = new Image24(archiveMedia, "headicons", i);
-                }
-            } catch (Exception ignored) {
-                // Expected: the loop stops at the first sprite the archive does not have.
-            }
+            imageHeadicons = HeadIcons.loadSlots(archiveMedia);
+            imageNpcHeadicons = HeadIcons.loadNpcIcons(archiveMedia, imageHeadicons);
             imageMapmarker0 = new Image24(archiveMedia, "mapmarker", 0);
             imageMapmarker1 = new Image24(archiveMedia, "mapmarker", 1);
             for (int i = 0; i < 8; i++) {
@@ -1200,6 +1203,7 @@ public class Game extends GameShell {
         imageCompass = null;
         imageHitmarks = null;
         imageHeadicons = null;
+        imageNpcHeadicons = null;
         imageCrosses = null;
         imageMapdot0 = null;
         imageMapdot1 = null;
@@ -1596,6 +1600,14 @@ public class Game extends GameShell {
      * unreachable host blocks for the operating system's default (over a minute on some systems).
      */
     public static final int CONNECT_TIMEOUT_MS = 10_000;
+
+    /**
+     * The largest cache file read from disk; bigger entries are treated as corrupt and downloaded
+     * again. The 317 client used 500,000, but the 377 cache's config archive is 534,000 bytes, so
+     * with that limit it was re-downloaded on every launch. Everything else in both caches is under
+     * 300,000 bytes.
+     */
+    public static final int MAX_CACHE_FILE_SIZE = 2_000_000;
 
     public Socket openSocket(int port) throws IOException {
         Socket socket = new Socket();
@@ -2497,6 +2509,10 @@ public class Game extends GameShell {
                 }
             }
 
+            // The top screen row of the head icons and hint arrows drawn above this entity, so that
+            // chat can be kept clear of them (see OverheadLayout).
+            int iconsTop = OverheadLayout.NONE;
+
             if (index < playerCount) {
                 PlayerEntity player = (PlayerEntity) entity;
 
@@ -2508,8 +2524,12 @@ public class Game extends GameShell {
                     if (projectX > -1) {
                         for (int icon = 0; icon < 8; icon++) {
                             if ((player.headicons & (1 << icon)) != 0) {
-                                imageHeadicons[icon].draw(projectX - 12, projectY - y);
-                                y -= 25;
+                                if (drawHeadicon(imageHeadicons[icon], projectX - 12, projectY - y)) {
+                                    iconsTop = Math.min(iconsTop, projectY - y);
+                                }
+                                // Each further icon goes above the last. This was y -= 25, which drew
+                                // a second icon (skull and prayer) down over the health bar and head.
+                                y += 25;
                             }
                         }
                     }
@@ -2518,24 +2538,28 @@ public class Game extends GameShell {
                 if ((index >= 0) && (hintType == 10) && (hintPlayer == playerIDs[index])) {
                     projectFromGround(player, player.height + 15);
 
-                    if (projectX > -1) {
-                        imageHeadicons[7].draw(projectX - 12, projectY - y);
+                    if ((projectX > -1) && drawHeadicon(imageHeadicons[7], projectX - 12, projectY - y)) {
+                        iconsTop = Math.min(iconsTop, projectY - y);
                     }
                 }
             } else {
                 NPCType type = ((NPCEntity) entity).type;
 
-                if ((type.headicon >= 0) && (type.headicon < imageHeadicons.length)) {
+                if ((type.headicon >= 0) && (type.headicon < imageNpcHeadicons.length)) {
                     projectFromGround(entity, entity.height + 15);
 
-                    if (projectX > -1) {
-                        imageHeadicons[type.headicon].draw(projectX - 12, projectY - 30);
+                    if ((projectX > -1) && drawHeadicon(imageNpcHeadicons[type.headicon], projectX - 12, projectY - 30)) {
+                        iconsTop = Math.min(iconsTop, projectY - 30);
                     }
                 }
-                if ((hintType == 1) && (hintNPC == npcIDs[index - playerCount]) && ((loopCycle % 20) < 10)) {
+                if ((hintType == 1) && (hintNPC == npcIDs[index - playerCount])) {
                     projectFromGround(entity, entity.height + 15);
-                    if (projectX > -1) {
-                        imageHeadicons[2].draw(projectX - 12, projectY - 28);
+                    if ((projectX > -1) && (imageHeadicons[2] != null)) {
+                        // The arrow blinks; count it in both phases so chat does not jump with it.
+                        iconsTop = Math.min(iconsTop, projectY - 28);
+                        if ((loopCycle % 20) < 10) {
+                            imageHeadicons[2].draw(projectX - 12, projectY - 28);
+                        }
                     }
                 }
             }
@@ -2543,27 +2567,46 @@ public class Game extends GameShell {
             if ((entity.chat != null) && ((index >= playerCount) || (publicChatSetting == 0) || (publicChatSetting == 3) || ((publicChatSetting == 1) && isFriend(((PlayerEntity) entity).name)))) {
                 projectFromGround(entity, entity.height);
 
-                if ((projectX > -1) && (chatCount < MAX_CHATS)) {
-                    chatWidth[chatCount] = fontBold12.stringWidth(entity.chat) / 2;
-                    chatHeight[chatCount] = fontBold12.height;
-                    chatX[chatCount] = projectX;
-                    chatY[chatCount] = projectY;
-                    chatColors[chatCount] = entity.chatColor;
-                    chatStyles[chatCount] = entity.chatStyle;
-                    chatTimers[chatCount] = entity.chatTimer;
-                    chats[chatCount++] = entity.chat;
+                if ((projectX > -1) && (entity.combatCycle > loopCycle)) {
+                    // The health bar is showing (drawHealth uses the same test): move chat above it
+                    // and any head icons, instead of drawing the text over them.
+                    int chatScreenX = projectX;
+                    int chatScreenY = projectY;
+                    projectFromGround(entity, entity.height + 15); // the bar's anchor
+                    if (projectX > -1) {
+                        int effectBelow = (chatEffects == 0) ? OverheadLayout.effectExtentBelow(entity.chatStyle) : 0;
+                        chatScreenY = OverheadLayout.chatYWithHealthBar(chatScreenY, projectY, iconsTop, effectBelow);
+                    }
+                    projectX = chatScreenX;
+                    projectY = chatScreenY;
+                }
 
+                if ((projectX > -1) && (chatCount < MAX_CHATS)) {
+                    int slot = chatCount++;
+                    chatWidth[slot] = fontBold12.stringWidth(entity.chat) / 2;
+                    chatHeight[slot] = fontBold12.height;
+                    chatX[slot] = projectX;
+                    chatY[slot] = projectY;
+                    chatColors[slot] = entity.chatColor;
+                    chatStyles[slot] = entity.chatStyle;
+                    chatTimers[slot] = entity.chatTimer;
+                    chats[slot] = entity.chat;
+
+                    // Effect adjustments for the message just stored. These used to index
+                    // chatCount after the increment, i.e. the next (unused) slot, so they never
+                    // applied, and with MAX_CHATS messages they indexed past the end of the arrays.
                     if ((chatEffects == 0) && (entity.chatStyle >= 1) && (entity.chatStyle <= 3)) {
-                        chatHeight[chatCount] += 10;
-                        chatY[chatCount] += 5;
+                        // wave, wave2, shake: the text moves up and down, so stack it with room
+                        chatHeight[slot] += 10;
+                        chatY[slot] += OverheadLayout.EFFECT_BASELINE_SHIFT;
                     }
 
                     if ((chatEffects == 0) && (entity.chatStyle == 4)) {
-                        chatWidth[chatCount] = 60;
+                        chatWidth[slot] = 60; // scroll: drawn clipped to 100 pixels wide
                     }
 
                     if ((chatEffects == 0) && (entity.chatStyle == 5)) {
-                        chatHeight[chatCount] += 5;
+                        chatHeight[slot] += 5; // slide
                     }
                 }
             }
@@ -2571,6 +2614,19 @@ public class Game extends GameShell {
             drawHealth(entity);
             drawHitmarks(entity);
         }
+    }
+
+    /**
+     * Draws a head icon if the cache has it (a 377 cache lacks some 317 icons).
+     *
+     * @return whether it was drawn.
+     */
+    private static boolean drawHeadicon(Image24 icon, int x, int y) {
+        if (icon == null) {
+            return false;
+        }
+        icon.draw(x, y);
+        return true;
     }
 
     private void drawHealth(PathingEntity entity) {
@@ -4094,7 +4150,7 @@ public class Game extends GameShell {
         projectFromGround(((hintTileX - sceneBaseTileX) << 7) + hintOffsetX, hintHeight * 2, ((hintTileZ - sceneBaseTileZ) << 7) + hintOffsetZ);
 
         if ((projectX > -1) && ((loopCycle % 20) < 10)) {
-            imageHeadicons[2].draw(projectX - 12, projectY - 28);
+            drawHeadicon(imageHeadicons[2], projectX - 12, projectY - 28);
         }
     }
 
@@ -9082,7 +9138,7 @@ public class Game extends GameShell {
 
     private void drawMultizone() {
         if (multizone == 1) {
-            imageHeadicons[1].draw(472, 296);
+            drawHeadicon(imageHeadicons[1], 472, 296);
         }
     }
 

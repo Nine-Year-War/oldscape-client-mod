@@ -14,6 +14,8 @@
         <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
         <project.reporting.outputEncoding>UTF-8</project.reporting.outputEncoding>
         <main.class>Game</main.class>
+        <!-- Folder with 317/ and 377/ cache subfolders for CacheDataTest. Override with -Drs317.cacheDir=... -->
+        <rs317.cacheDir>${project.basedir}/../apollo/data/fs</rs317.cacheDir>
 
         <commons-compress.version>1.28.0</commons-compress.version>
         <junit.version>6.1.3</junit.version>
@@ -93,6 +95,13 @@
                 <groupId>org.apache.maven.plugins</groupId>
                 <artifactId>maven-surefire-plugin</artifactId>
                 <version>3.7.0</version>
+                <configuration>
+                    <systemPropertyVariables>
+                        <java.awt.headless>true</java.awt.headless>
+                        <!-- Real caches for CacheDataTest (read only); its tests are skipped if none is there. -->
+                        <rs317.cacheDir>${rs317.cacheDir}</rs317.cacheDir>
+                    </systemPropertyVariables>
+                </configuration>
             </plugin>
             <plugin>
                 <groupId>org.apache.maven.plugins</groupId>

@@ -304,6 +304,12 @@ public class Game extends GameShell {
     public boolean menuVisible = false;
     public int lastHoveredInterfaceID;
     public String chatTyped = "";
+    /**
+     * Whether keys type into public chat. Off until Enter is pressed (the chatbox says "Press Enter
+     * to Chat..."), so that keys can be hotkeys; sending a message, Enter on an empty line, or Esc
+     * turns it off again.
+     */
+    public boolean chatInputActive;
     public PlayerEntity[] players = new PlayerEntity[MAX_PLAYER_COUNT];
     public int playerCount;
     public int[] playerIDs = new int[MAX_PLAYER_COUNT];
@@ -1596,7 +1602,11 @@ public class Game extends GameShell {
         }
 
         font.drawString(name + ":", 4, 90, 0);
-        font.drawString(chatTyped + "*", 6 + font.stringWidthTaggable(name + ": "), 90, 255);
+        if (chatInputActive) {
+            font.drawString(chatTyped + "*", 6 + font.stringWidthTaggable(name + ": "), 90, 255);
+        } else {
+            font.drawString("Press Enter to Chat...", 6 + font.stringWidthTaggable(name + ": "), 90, 255);
+        }
         Draw2D.drawLineX(0, 77, 479, 0);
     }
 
@@ -3138,6 +3148,7 @@ public class Game extends GameShell {
             connection.close(); // handles its own IOExceptions
         }
         connection = null;
+        chatInputActive = false;
         ingame = false;
         titleScreenState = 0;
         username = "";
@@ -5923,6 +5934,39 @@ public class Game extends GameShell {
         super.debug = true;
     }
 
+    /**
+     * The sidebar tab each number key opens: 1 combat, 2 inventory, 3 prayer, 4 spellbook,
+     * 5 worn equipment, 6 game options, 7 player controls.
+     */
+    private static final int[] NUMBER_KEY_TABS = {0, 3, 5, 6, 4, 11, 12};
+    /**
+     * The tab Esc opens.
+     */
+    private static final int LOGOUT_TAB = 10;
+
+    private static boolean isEnterKey(int key) {
+        return (key == 13) || (key == KeyEvent.VK_ENTER);
+    }
+
+    /**
+     * Opens the tab for a hotkey (number keys 1-7, Esc), as clicking it would.
+     */
+    private void handleTabHotkey(int key) {
+        int tab;
+        if ((key >= '1') && (key <= '7')) {
+            tab = NUMBER_KEY_TABS[key - '1'];
+        } else if (key == KEY_ESCAPE) {
+            tab = LOGOUT_TAB;
+        } else {
+            return;
+        }
+        if (tabInterfaceID[tab] != -1) {
+            redrawSidebar = true;
+            selectedTab = tab;
+            redrawSideicons = true;
+        }
+    }
+
     public void handleInputKey() {
         do {
             int key = pollKey();
@@ -5939,8 +5983,13 @@ public class Game extends GameShell {
                 handleInputAmountKey(key);
             } else if (chatbackInputType == 2) {
                 handleInputNameKey(key);
-            } else if (chatInterfaceID == -1) {
+            } else if ((chatInterfaceID == -1) && chatInputActive) {
                 handleInputChatKey(key);
+            } else if ((chatInterfaceID == -1) && isEnterKey(key)) {
+                chatInputActive = true;
+                redrawChatback = true;
+            } else {
+                handleTabHotkey(key);
             }
         } while (true);
     }
@@ -6090,6 +6139,12 @@ public class Game extends GameShell {
                 }
             }
             chatTyped = "";
+            redrawChatback = true;
+        }
+
+        if (isEnterKey(key) || (key == KEY_ESCAPE)) {
+            // Sent, an empty line, or Esc: stop typing. Esc keeps the unsent text for next time.
+            chatInputActive = false;
             redrawChatback = true;
         }
     }

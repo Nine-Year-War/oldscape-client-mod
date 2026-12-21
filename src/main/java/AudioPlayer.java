@@ -179,14 +179,14 @@ public final class AudioPlayer {
     }
 
     /**
-     * Returns a copy of an 8-bit unsigned PCM WAV file with its samples scaled by {@code gain}
-     * (1 leaves them unchanged).
+     * Returns an 8-bit unsigned PCM WAV file with its samples scaled by {@code gain}: a scaled copy,
+     * or {@code wav} itself at full volume (it is never modified).
      */
     static byte[] scaleUnsigned8BitWav(byte[] wav, double gain) {
-        byte[] out = wav.clone();
         if (gain >= 1.0) {
-            return out;
+            return wav;
         }
+        byte[] out = wav.clone();
         for (int i = WAV_HEADER_BYTES; i < out.length; i++) {
             int sample = (out[i] & 0xff) - 128;
             out[i] = (byte) ((int) Math.round(sample * gain) + 128);

@@ -3,6 +3,7 @@ import java.awt.*;
 import java.awt.event.*;
 import java.awt.image.BufferStrategy;
 import java.awt.image.BufferedImage;
+import java.awt.image.VolatileImage;
 import java.io.IOException;
 import java.lang.reflect.InvocationTargetException;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -38,6 +39,12 @@ public abstract class GameShell extends Canvas implements Runnable, MouseListene
     private Graphics2D frameGraphics;
     private boolean frameDirty;
     private BufferStrategy bufferStrategy;
+    /**
+     * A copy of {@link #frameImage} in video memory, drawn from when the window is scaled. Scaling
+     * a {@link BufferedImage} that changes every frame is slow (about 20-30 ms a frame); copying it
+     * to video memory at its own size and scaling that is not. Guarded by {@link #frameLock}.
+     */
+    private VolatileImage scaledSource;
     public GameFrame frame;
     public boolean refresh = true;
     public volatile boolean focused = true;
@@ -345,7 +352,9 @@ public abstract class GameShell extends Canvas implements Runnable, MouseListene
                             g.setRenderingHint(RenderingHints.KEY_INTERPOLATION, fit.isWholeScale()
                                 ? RenderingHints.VALUE_INTERPOLATION_NEAREST_NEIGHBOR
                                 : RenderingHints.VALUE_INTERPOLATION_BILINEAR);
-                            g.drawImage(frameImage, fit.x(), fit.y(), fit.width(), fit.height(), null);
+                            boolean scaled = (fit.width() != screenWidth) || (fit.height() != screenHeight);
+                            Image source = scaled ? acceleratedFrame() : frameImage;
+                            g.drawImage(source, fit.x(), fit.y(), fit.width(), fit.height(), null);
                         } finally {
                             g.dispose();
                         }
@@ -360,6 +369,35 @@ public abstract class GameShell extends Canvas implements Runnable, MouseListene
         }
         // Flush the window system's queue so frames are not batched up (noticeable on Linux/X11).
         Toolkit.getDefaultToolkit().sync();
+    }
+
+    /**
+     * Copies the frame into {@link #scaledSource}, recreating it if the display changed, and
+     * returns it; falls back to the frame itself if video memory keeps being lost.
+     */
+    private Image acceleratedFrame() {
+        GraphicsConfiguration config = getGraphicsConfiguration();
+        if (config == null) {
+            return frameImage;
+        }
+        for (int attempt = 0; attempt < 3; attempt++) {
+            if ((scaledSource == null) || (scaledSource.validate(config) == VolatileImage.IMAGE_INCOMPATIBLE)) {
+                if (scaledSource != null) {
+                    scaledSource.flush();
+                }
+                scaledSource = config.createCompatibleVolatileImage(screenWidth, screenHeight);
+            }
+            Graphics2D g = scaledSource.createGraphics();
+            try {
+                g.drawImage(frameImage, 0, 0, null);
+            } finally {
+                g.dispose();
+            }
+            if (!scaledSource.contentsLost()) {
+                return scaledSource;
+            }
+        }
+        return frameImage;
     }
 
     /**
@@ -498,8 +536,15 @@ public abstract class GameShell extends Canvas implements Runnable, MouseListene
     }
 
     /**
-     * Maps a key to the client's key value: arrows are 1-4, control 5, backspace/delete 8, tab 9 and
-     * enter 10. Any other key is its character, or 0 for control characters (below 30).
+     * The key value Esc produces (its ASCII code). Text inputs ignore it; the game uses it as a
+     * hotkey.
+     */
+    public static final int KEY_ESCAPE = 27;
+
+    /**
+     * Maps a key to the client's key value: arrows are 1-4, control 5, backspace/delete 8, tab 9,
+     * enter 10 and escape {@link #KEY_ESCAPE}. Any other key is its character, or 0 for control
+     * characters (below 30).
      */
     private static int toActionKey(int code, char keyChar) {
         return switch (code) {
@@ -511,6 +556,7 @@ public abstract class GameShell extends Canvas implements Runnable, MouseListene
             case KeyEvent.VK_BACK_SPACE, KeyEvent.VK_DELETE -> 8;
             case KeyEvent.VK_TAB -> 9;
             case KeyEvent.VK_ENTER -> 10;
+            case KeyEvent.VK_ESCAPE -> KEY_ESCAPE;
             default -> (keyChar < 30) ? 0 : keyChar;
         };
     }

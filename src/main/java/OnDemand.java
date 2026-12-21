@@ -53,12 +53,24 @@ public class OnDemand implements Runnable {
     public OnDemand() {
     }
 
+    /**
+     * Whether a file is checked against the update server's version and CRC before it is used.
+     * Off, as in the client this came from: any copy found (cached or downloaded) is trusted, so a
+     * changed or corrupt cached file is never fetched again. Turning it on makes the client
+     * re-download any file whose version or CRC does not match the server's tables.
+     */
+    private static final boolean VERIFY_FILES = false;
+
     public boolean validate(int expectedVersion, int crc, byte[] src) {
-        if (src != null) {
+        if (src == null) {
+            return false;
+        }
+
+        if (!VERIFY_FILES) {
             return true;
         }
 
-        if ((src == null) || (src.length < 2)) {
+        if (src.length < 2) {
             return false;
         }
 
@@ -69,7 +81,6 @@ public class OnDemand implements Runnable {
         crc32.update(src, 0, fileEndPos);
 
         return fileVersion == expectedVersion && (int) crc32.getValue() == crc;
-
     }
 
     public void read() {

@@ -271,7 +271,9 @@ class CacheDataTest {
             }
         }
         // the archive that used to be over the limit
-        assertNotNull(new FileStore(Game.MAX_CACHE_FILE_SIZE, cache.dat, new RandomAccessFile(cache.dir.resolve("main_file_cache.idx0").toFile(), "r"), 1).read(2));
+        try (RandomAccessFile idx0 = new RandomAccessFile(cache.dir.resolve("main_file_cache.idx0").toFile(), "r")) {
+            assertNotNull(new FileStore(Game.MAX_CACHE_FILE_SIZE, cache.dat, idx0, 1).read(2));
+        }
     }
 
     private static int[] rows(boolean[] mask, int width) {
@@ -332,22 +334,37 @@ class CacheDataTest {
 
     // ---- helpers ---------------------------------------------------------------------------
 
-    private record Cache(String revision, RandomAccessFile dat, Path dir, FileArchive media, FileArchive title) {
+    private record Cache(String revision, RandomAccessFile dat, Path dir, FileStore[] stores, FileArchive media, FileArchive title) {
 
-        static Cache open(String revision) throws IOException {
+        /**
+         * Opened once per cache and kept for the whole test run (read-only).
+         */
+        private static final java.util.Map<String, Cache> OPEN = new java.util.HashMap<>();
+
+        static synchronized Cache open(String revision) throws IOException {
             Path dir = Path.of(System.getProperty("rs317.cacheDir"), revision);
             assumeTrue(Files.isRegularFile(dir.resolve("main_file_cache.dat")), "no " + revision + " cache at " + dir);
-            RandomAccessFile dat = new RandomAccessFile(dir.resolve("main_file_cache.dat").toFile(), "r");
-            Cache partial = new Cache(revision, dat, dir, null, null);
-            return new Cache(revision, dat, dir, new FileArchive(partial.archive(4)), new FileArchive(partial.archive(1)));
+            Cache cache = OPEN.get(revision);
+            if (cache == null) {
+                RandomAccessFile dat = new RandomAccessFile(dir.resolve("main_file_cache.dat").toFile(), "r");
+                FileStore[] stores = new FileStore[5];
+                for (int index = 0; index < stores.length; index++) {
+                    // Large enough for the 377 config archive.
+                    stores[index] = new FileStore(5_000_000, dat, new RandomAccessFile(dir.resolve("main_file_cache.idx" + index).toFile(), "r"), index + 1);
+                }
+                FileArchive media = new FileArchive(stores[0].read(4));
+                FileArchive title = new FileArchive(stores[0].read(1));
+                cache = new Cache(revision, dat, dir, stores, media, title);
+                OPEN.put(revision, cache);
+            }
+            return cache;
         }
 
-        FileStore store(int index) throws IOException {
-            // Read-only, and large enough for the 377 config archive.
-            return new FileStore(5_000_000, dat, new RandomAccessFile(dir.resolve("main_file_cache.idx" + index).toFile(), "r"), index + 1);
+        FileStore store(int index) {
+            return stores[index];
         }
 
-        byte[] archive(int id) throws IOException {
+        byte[] archive(int id) {
             return store(0).read(id);
         }
 

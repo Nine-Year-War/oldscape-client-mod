@@ -15,8 +15,10 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
@@ -76,6 +78,73 @@ class CacheDataTest {
             }
         }
         assertTrue(checked > 0, "expected some NPCs with head icons (the Kalphite Queen has one)");
+    }
+
+    /**
+     * The server sends the six overhead prayers on these head icon bits (Retribution, Smite and
+     * Redemption have no 317 bit, so they use 6, 1 and 2), and the 377 cache has their sprites in
+     * this order in {@code headicons_prayer}.
+     */
+    private static final int[][] PRAYER_BIT_TO_SPRITE = {
+        {3, 0}, // protect from melee
+        {4, 1}, // protect from missiles
+        {5, 2}, // protect from magic
+        {6, 3}, // Retribution
+        {1, 4}, // Smite
+        {2, 5}, // Redemption
+    };
+
+    @org.junit.jupiter.api.Test
+    void everyOverheadPrayerBitDrawsItsOwnSpriteOnThe377Cache() throws IOException {
+        Cache cache = Cache.open("377");
+        Image24[] slots = HeadIcons.loadSlots(cache.media);
+        Image24[] player = HeadIcons.loadPlayerSlots(cache.media, slots);
+
+        for (int[] bitAndSprite : PRAYER_BIT_TO_SPRITE) {
+            Image24 expected = new Image24(cache.media, "headicons_prayer", bitAndSprite[1]);
+            assertSameSprite(expected, player[bitAndSprite[0]], "player head icon bit " + bitAndSprite[0]);
+        }
+        // Hint arrows and the multi-combat icon still use the shared slots.
+        assertSameSprite(new Image24(cache.media, "overlay_multiway", 0), slots[1], "multi-combat icon (slot 1)");
+        assertSameSprite(new Image24(cache.media, "headicons_hint", 0), slots[2], "NPC hint arrow (slot 2)");
+        assertSameSprite(new Image24(cache.media, "headicons_hint", 1), slots[7], "player hint arrow (slot 7)");
+    }
+
+    @org.junit.jupiter.api.Test
+    void playersUseTheSharedSlotsOnThe317Cache() throws IOException {
+        Cache cache = Cache.open("317");
+        Image24[] slots = HeadIcons.loadSlots(cache.media);
+
+        assertSame(slots, HeadIcons.loadPlayerSlots(cache.media, slots));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"317", "377"})
+    void eachPrayerBitShowsAnIconAboveAPlayer(String revision) throws Exception {
+        Overlay overlay = new Overlay(Cache.open(revision));
+        overlay.camera(256, 900);
+        assertEquals(0, count(overlay.iconAndBarMasks(0)[0]), "no head icon bits: nothing drawn");
+        int[] bits = revision.equals("377") ? new int[]{3, 4, 5, 6, 1, 2} : new int[]{3, 4, 5};
+        for (int bit : bits) {
+            assertTrue(count(overlay.iconAndBarMasks(1 << bit)[0]) > 100, revision + " cache, head icon bit " + bit + " draws an icon");
+        }
+    }
+
+    private static void assertSameSprite(Image24 expected, Image24 actual, String what) {
+        assertNotNull(actual, what);
+        assertEquals(expected.width, actual.width, what + " width");
+        assertEquals(expected.height, actual.height, what + " height");
+        assertArrayEquals(expected.pixels, actual.pixels, what + " pixels");
+    }
+
+    private static int count(boolean[] mask) {
+        int n = 0;
+        for (boolean b : mask) {
+            if (b) {
+                n++;
+            }
+        }
+        return n;
     }
 
     // ---- overhead chat ---------------------------------------------------------------------
@@ -301,6 +370,7 @@ class CacheDataTest {
             game.fontBold12 = new BitmapFont(cache.title, "b12_full", false);
             game.fontPlain11 = new BitmapFont(cache.title, "p11_full", false);
             game.imageHeadicons = HeadIcons.loadSlots(cache.media);
+            game.imagePlayerHeadicons = HeadIcons.loadPlayerSlots(cache.media, game.imageHeadicons);
             game.imageNpcHeadicons = HeadIcons.loadNpcIcons(cache.media, game.imageHeadicons);
             game.levelHeightmap = new int[4][105][105];
             game.levelTileFlags = new byte[4][104][104];

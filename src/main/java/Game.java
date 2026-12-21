@@ -497,6 +497,11 @@ public class Game extends GameShell {
      */
     public Image24[] imageHeadicons = new Image24[HeadIcons.SLOTS];
     /**
+     * Indexed by a player's head icon bit: the 317 slots, plus Retribution, Smite and Redemption on
+     * bits 6, 1 and 2 (see {@link HeadIcons#loadPlayerSlots}). Entries can be null.
+     */
+    public Image24[] imagePlayerHeadicons = new Image24[HeadIcons.SLOTS];
+    /**
      * Indexed by an NPC definition's head icon number. Entries can be null.
      */
     public Image24[] imageNpcHeadicons = new Image24[HeadIcons.SLOTS];
@@ -968,6 +973,7 @@ public class Game extends GameShell {
                 // Expected: the loop stops at the first sprite the archive does not have.
             }
             imageHeadicons = HeadIcons.loadSlots(archiveMedia);
+            imagePlayerHeadicons = HeadIcons.loadPlayerSlots(archiveMedia, imageHeadicons);
             imageNpcHeadicons = HeadIcons.loadNpcIcons(archiveMedia, imageHeadicons);
             imageMapmarker0 = new Image24(archiveMedia, "mapmarker", 0);
             imageMapmarker1 = new Image24(archiveMedia, "mapmarker", 1);
@@ -1203,6 +1209,7 @@ public class Game extends GameShell {
         imageCompass = null;
         imageHitmarks = null;
         imageHeadicons = null;
+        imagePlayerHeadicons = null;
         imageNpcHeadicons = null;
         imageCrosses = null;
         imageMapdot0 = null;
@@ -2524,7 +2531,7 @@ public class Game extends GameShell {
                     if (projectX > -1) {
                         for (int icon = 0; icon < 8; icon++) {
                             if ((player.headicons & (1 << icon)) != 0) {
-                                if (drawHeadicon(imageHeadicons[icon], projectX - 12, projectY - y)) {
+                                if (drawHeadicon(imagePlayerHeadicons[icon], projectX - 12, projectY - y)) {
                                     iconsTop = Math.min(iconsTop, projectY - y);
                                 }
                                 // Each further icon goes above the last. This was y -= 25, which drew

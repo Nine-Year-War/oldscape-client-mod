@@ -13,6 +13,11 @@ import java.io.IOException;
  * <p>NPC definitions name their head icon by number too, but a 377 cache numbers them within
  * {@code headicons_prayer} (the Kalphite Queen's melee form is icon 3 in 317 and 0 in 377), so NPCs
  * get their own table.
+ *
+ * <p>Players get their own table as well. The 317 head icon byte has no bits for Retribution,
+ * Smite and Redemption, so the server sends them on bits a player never otherwise shows (6, 1 and
+ * 2); the player table puts those prayers on slots 6, 1 and 2, while hint arrows and the
+ * multi-combat icon keep using the shared slots.
  */
 final class HeadIcons {
 
@@ -72,6 +77,21 @@ final class HeadIcons {
                 icons[slot] = load(media, (String) source[0], (Integer) source[1]);
             }
         }
+        return icons;
+    }
+
+    /**
+     * The table player head icon bits draw from: the 317 slots, with the prayers that have no 317
+     * slot on bits players never use. This must match the server's encoding of the head icon byte.
+     */
+    static Image24[] loadPlayerSlots(FileArchive media, Image24[] slots) throws IOException {
+        if (!isSplitLayout(media)) {
+            return slots;
+        }
+        Image24[] icons = slots.clone();
+        icons[6] = load(media, "headicons_prayer", 3); // Retribution
+        icons[1] = load(media, "headicons_prayer", 4); // Smite
+        icons[2] = load(media, "headicons_prayer", 5); // Redemption
         return icons;
     }
 

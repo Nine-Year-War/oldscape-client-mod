@@ -1,47 +1,56 @@
-# RuneScape #317 Client
+# oldscape client mod
 
-Based on [Moparisthebest's release](https://www.moparisthebest.com/downloads/rs317.rar).
+This is an old-school RuneScape revision 317 client, based on
+[Moparisthebest's release](https://www.moparisthebest.com/downloads/rs317.rar), and given a fresh
+coat of paint. The goal is to keep it feeling like the client you remember while fixing the bits
+that never worked properly, and bringing the code up to date so it runs nicely on modern Java.
 
-## Requirements
+It speaks the 317 protocol and runs on either a 317 or a 377 cache.
 
-- JDK 25 or newer (the build enforces this).
-- No Maven install needed: use the bundled wrapper, `./mvnw` (or `mvnw.cmd` on Windows).
+## What's different
 
-## Build and test
+- **Modern Java:** builds and runs on Java 25, with a Maven wrapper so you don't need Maven installed.
+- **Resizable window:** drag it to any size or go fullscreen. The game scales to fit and stays sharp at 2×, 3× and so on.
+- **Sound actually works:** sound effects and music now play (before, they were only ever saved to disk).
+- **Readable overheads:** chat no longer gets drawn on top of health bars or head icons in combat, and stacked head icons no longer overlap the health bar.
+- **377 cache head icons:** skulls, prayers, hint arrows and the multi-combat icon all show up (and no longer crash the client).
+- **All six overhead prayers:** Retribution, Smite and Redemption show above players too.
+- **Press Enter to Chat:** keys don't go into the chatbox until you press Enter.
+- **Tab hotkeys:** 1 combat, 2 inventory, 3 prayer, 4 spellbook, 5 equipment, 6 options, 7 player controls, Esc for the logout tab.
+- **Lots of fixes under the hood:** fewer crashes and hangs, a working reconnect, smoother rendering, and a window that doesn't freeze when you close it.
+
+See [CHANGELOG.md](CHANGELOG.md) for the full details.
+
+## Building
+
+You need JDK 25 or newer.
 
 ```sh
 ./mvnw package
 ```
 
-This compiles with all lint warnings on, runs the unit tests, and writes `target/317-1.0-SNAPSHOT.jar`
-with its runtime libraries in `target/lib/`.
+That builds `target/317-1.0-SNAPSHOT.jar` (with its libraries in `target/lib/`) and runs the tests.
 
-## Run
+## Running
+
+```sh
+java -jar target/317-1.0-SNAPSHOT.jar
+```
+
+With no arguments it uses the defaults (node 0, port offset 0, high memory, members, store 32). You
+can also spell them out:
 
 ```sh
 java -jar target/317-1.0-SNAPSHOT.jar <node-id> <port-offset> <lowmem|highmem> <free|members> <storeid>
 ```
 
-For example: `java -jar target/317-1.0-SNAPSHOT.jar 10 0 highmem members 32`.
+The client connects to `localhost` and keeps its cache in `~/.file_store_<storeid>/`.
 
-The client connects to `localhost` by default and keeps its cache in `~/.file_store_<storeid>/`.
+To open the window zoomed in, add `-Dclient.scale=2` (or 3, and so on) before `-jar`. If that's
+bigger than your screen, it opens as big as fits.
 
-### Sound
+## Tests
 
-Sound effects and music play through Java Sound, with no extra setup. The first song can take a
-couple of seconds to start while the JDK's synthesizer loads its instruments. On a machine without
-an audio device the client logs one warning and runs silently.
-
-### Window size
-
-The game always renders at 765×503. The window can be resized (or made fullscreen) and the image
-scales to fit, keeping its shape, with black bars filling any leftover space. Whole-number zooms
-(2×, 3×, ...) stay pixel-sharp; other sizes are smoothed.
-
-To open the window zoomed in, add `-Dclient.scale=<n>` before `-jar`:
-
-```sh
-java -Dclient.scale=2 -jar target/317-1.0-SNAPSHOT.jar 10 0 highmem members 32
-```
-
-If that is bigger than the screen, the window opens as large as fits.
+`./mvnw package` runs the unit tests. A second set of tests checks the client against real cache
+data: point `-Drs317.cacheDir` at a folder containing `317/` and/or `377/` cache folders. By default
+it looks in `../apollo/data/fs`, and those tests are skipped if there's no cache there.

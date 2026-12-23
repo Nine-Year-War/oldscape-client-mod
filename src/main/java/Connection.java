@@ -2,158 +2,150 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.net.Socket;
+import java.util.ArrayDeque;
+import java.util.Arrays;
+import java.util.Queue;
 
+/**
+ * The connection to the game server. Reading waits for the server, for up to 30 seconds. Writing doesn't:
+ * a thread of the connection's own sends what is written, in the same order.
+ */
 public class Connection implements Runnable {
 
-    public final Socket socket;
-    public final GameShell shell;
-    public InputStream in;
-    public OutputStream out;
-    public boolean closed = false;
-    public byte[] buf;
-    public int tcycl;
-    public int tnum;
-    public boolean writer = false;
-    public boolean ioerror = false;
+    private static final int READ_TIMEOUT_MS = 30_000;
+    /**
+     * Once this many bytes are waiting to be sent, the server is not reading any more.
+     */
+    private static final int MAX_UNSENT = 4900;
+
+    private final GameShell shell;
+    private final Socket socket;
+    private final InputStream in;
+    private final OutputStream out;
+    /**
+     * What the writer has not taken yet. Guarded by this, like the fields below.
+     */
+    private final Queue<byte[]> queue = new ArrayDeque<>();
+    /**
+     * The bytes in the queue, and those that are being sent.
+     */
+    private int unsent;
+    private boolean writerStarted;
+    private IOException writeError;
+    private volatile boolean closed;
 
     public Connection(GameShell shell, Socket socket) throws IOException {
         this.shell = shell;
         this.socket = socket;
-        this.socket.setSoTimeout(30000);
-        this.socket.setTcpNoDelay(true);
-        in = this.socket.getInputStream();
-        out = this.socket.getOutputStream();
+        socket.setSoTimeout(READ_TIMEOUT_MS);
+        socket.setTcpNoDelay(true);
+        in = socket.getInputStream();
+        out = socket.getOutputStream();
     }
 
+    /**
+     * Ends the connection and its writer. What was not sent by then is lost.
+     */
     public void close() {
-        closed = true;
-        try {
-            if (in != null) {
-                in.close();
-            }
-            if (out != null) {
-                out.close();
-            }
-            if (socket != null) {
-                socket.close();
-            }
-        } catch (IOException _ex) {
-            System.out.println("Error closing stream");
-        }
-        writer = false;
         synchronized (this) {
-            notify();
+            closed = true;
+            queue.clear();
+            notifyAll();
         }
-        buf = null;
+        try {
+            socket.close(); // and its streams; wakes up whoever waits for them
+        } catch (IOException e) {
+            Log.warn("Error closing the connection", e);
+        }
     }
 
+    /**
+     * Returns the next byte, -1 if the server has hung up, or 0 after {@link #close()}.
+     */
     public int read() throws IOException {
-        if (closed) {
-            return 0;
-        } else {
-            return in.read();
-        }
+        return closed ? 0 : in.read();
     }
 
     public int available() throws IOException {
-        if (closed) {
-            return 0;
-        } else {
-            return in.available();
-        }
+        return closed ? 0 : in.available();
     }
 
     public void read(byte[] dst, int off, int len) throws IOException {
         if (closed) {
             return;
         }
-        int k;
-        for (; len > 0; len -= k) {
-            k = in.read(dst, off, len);
-            if (k <= 0) {
-                throw new IOException("EOF");
-            }
-            off += k;
+        if (in.readNBytes(dst, off, len) < len) {
+            throw new IOException("EOF");
         }
     }
 
-    public void write(byte[] src, int off, int len) throws IOException {
+    /**
+     * Has the bytes sent soon. If that fails, the next call throws the error.
+     */
+    public synchronized void write(byte[] src, int off, int len) throws IOException {
         if (closed) {
             return;
         }
-        if (ioerror) {
-            ioerror = false;
-            throw new IOException("Error in writer thread");
+        if (writeError != null) {
+            throw new IOException("Error in writer thread", writeError);
         }
-        if (buf == null) {
-            buf = new byte[5000];
+        if ((unsent + len) >= MAX_UNSENT) {
+            throw new IOException("buffer overflow");
         }
-        synchronized (this) {
-            for (int i = 0; i < len; i++) {
-                buf[tnum] = src[i + off];
-                tnum = (tnum + 1) % 5000;
-                if (tnum == ((tcycl + 4900) % 5000)) {
-                    throw new IOException("buffer overflow");
-                }
-            }
-            if (!writer) {
-                writer = true;
-                shell.startThread(this, "connection-writer", 3);
-            }
-            notify();
+        queue.add(Arrays.copyOfRange(src, off, off + len));
+        unsent += len;
+        notifyAll();
+        if (!writerStarted) {
+            writerStarted = true;
+            shell.startThread(this, "connection-writer", 3);
         }
     }
 
+    /**
+     * The writer.
+     */
     @Override
     public void run() {
-        while (writer) {
-            int i;
-            int j;
-            synchronized (this) {
-                if (tnum == tcycl) {
-                    try {
-                        wait();
-                    } catch (InterruptedException ignored) {
-                    }
-                }
-                if (!writer) {
-                    return;
-                }
-                j = tcycl;
-                if (tnum >= tcycl) {
-                    i = tnum - tcycl;
-                } else {
-                    i = 5000 - tcycl;
+        try {
+            for (byte[] next = take(); next != null; next = take()) {
+                out.write(next);
+                synchronized (this) {
+                    unsent -= next.length;
                 }
             }
-            if (i > 0) {
-                try {
-                    out.write(buf, j, i);
-                } catch (IOException _ex) {
-                    ioerror = true;
-                }
-                tcycl = (tcycl + i) % 5000;
-                try {
-                    if (tnum == tcycl) {
-                        out.flush();
-                    }
-                } catch (IOException _ex) {
-                    ioerror = true;
-                }
+        } catch (IOException e) {
+            synchronized (this) {
+                writeError = e;
             }
         }
     }
 
-    public void debug() {
-        System.out.println("closed:" + closed);
-        System.out.println("tcycl:" + tcycl);
-        System.out.println("tnum:" + tnum);
-        System.out.println("writer:" + writer);
-        System.out.println("ioerror:" + ioerror);
-        try {
-            System.out.println("available:" + available());
-        } catch (IOException ignored) {
+    /**
+     * Waits for something to send. Returns null once the connection is closed.
+     */
+    private synchronized byte[] take() {
+        while (!closed && queue.isEmpty()) {
+            try {
+                wait();
+            } catch (InterruptedException ignored) {
+                // Only close() ends the writer.
+            }
         }
+        return queue.poll();
+    }
+
+    /**
+     * Describes the connection's state, for the log.
+     */
+    @Override
+    public synchronized String toString() {
+        String available;
+        try {
+            available = String.valueOf(available());
+        } catch (IOException e) {
+            available = e.toString();
+        }
+        return "closed:" + closed + " unsent:" + unsent + " error:" + writeError + " available:" + available;
     }
 
 }

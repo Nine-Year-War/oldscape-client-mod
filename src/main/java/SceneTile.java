@@ -19,11 +19,12 @@ public class SceneTile extends DoublyLinkedList.Node {
     /**
      * When larger than 1x1 locs reside on a tile, we have to know which part of it might be on this tile to properly
      * cull it.
-     * <p>
+     * <pre>{@code
      * 0b0001 = x > loc.minSceneTileX
      * 0b0010 = z < loc.maxSceneTileZ
      * 0b0100 = x < loc.maxSceneTileX
      * 0b1000 = z > loc.minSceneTileZ
+     * }</pre>
      */
     public int locSpans;
     /**

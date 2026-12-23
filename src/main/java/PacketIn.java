@@ -41,7 +41,7 @@ public final class PacketIn {
     public static final int LOC_DEL = 101;
     public static final int LOGOUT = 109;
     public static final int MESSAGE_GAME = 253;
-    public static final int MESSAGE_PUBLIC = 196;
+    public static final int MESSAGE_PRIVATE = 196;
     public static final int MIDI_JINGLE = 121;
     public static final int MIDI_SONG = 74;
     public static final int MINIMAP_TOGGLE = 99;
@@ -128,7 +128,7 @@ public final class PacketIn {
         SIZE[LAST_LOGIN_INFO] = 10;
         SIZE[CAM_LOOKAT] = 6;
         SIZE[IF_SETPLAYERHEAD] = 2;
-        SIZE[MESSAGE_PUBLIC] = -1;
+        SIZE[MESSAGE_PRIVATE] = -1;
         SIZE[IF_SETANIM] = 4;
         SIZE[CHAT_FILTER_SETTINGS] = 3;
         SIZE[IF_VIEWPORT_OVERLAY] = 2;

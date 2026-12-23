@@ -2,8 +2,13 @@ import org.junit.jupiter.api.Test;
 
 import javax.sound.midi.InvalidMidiDataException;
 import javax.sound.midi.MidiMessage;
+import javax.sound.midi.MidiUnavailableException;
 import javax.sound.midi.Receiver;
 import javax.sound.midi.ShortMessage;
+import javax.sound.midi.Synthesizer;
+import javax.sound.sampled.Clip;
+import javax.sound.sampled.LineUnavailableException;
+import java.lang.reflect.Proxy;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -122,6 +127,109 @@ class AudioPlayerTest {
         byte[] truncated = java.util.Arrays.copyOf(rmid, rmid.length - 4);
 
         assertSame(truncated, AudioPlayer.unwrapRmid(truncated));
+    }
+
+    /**
+     * The device can be busy for a moment, with another program's sound for example.
+     */
+    @Test
+    void soundsComeBackAfterTheDeviceWasBusy() {
+        Computer computer = new Computer();
+        AudioPlayer player = new AudioPlayer(computer, () -> computer.time);
+        computer.problem = new LineUnavailableException("busy");
+        player.startClip(SOUND);
+        player.startClip(SOUND);
+        assertEquals(1, computer.tries, "tried once, not for every sound");
+
+        computer.problem = null;
+        computer.time += 9_000_000_000L;
+        player.startClip(SOUND);
+        assertEquals(0, computer.played);
+
+        computer.time += 1_000_000_000L;
+        player.startClip(SOUND);
+        player.startClip(SOUND);
+        assertEquals(2, computer.played);
+    }
+
+    @Test
+    void aSoundThatTheDeviceCannotPlayIsSkipped() {
+        Computer computer = new Computer();
+        AudioPlayer player = new AudioPlayer(computer, () -> computer.time);
+        computer.problem = new IllegalArgumentException("Invalid format");
+        player.startClip(SOUND);
+        assertEquals(1, computer.closed, "nothing is left open");
+
+        computer.problem = null;
+        player.startClip(SOUND);
+        assertEquals(1, computer.played);
+    }
+
+    @Test
+    void musicIsTriedAgainToo() {
+        Computer computer = new Computer();
+        AudioPlayer player = new AudioPlayer(computer, () -> computer.time);
+        player.startSong(new byte[0], true);
+        player.startSong(new byte[0], true);
+        assertEquals(1, computer.synthesizers);
+
+        computer.time += 10_000_000_000L;
+        player.startSong(new byte[0], true);
+        assertEquals(2, computer.synthesizers);
+    }
+
+    /**
+     * A quarter of a second of silence.
+     */
+    private static final byte[] SOUND = silence();
+
+    private static byte[] silence() {
+        SoundTrack.waveBuffer.position = 0;
+        byte[] wave = new SoundTrack() {
+            @Override
+            public int generate(int loopCount) {
+                java.util.Arrays.fill(waveBytes, 44, 44 + 5512, (byte) -128);
+                return 5512;
+            }
+        }.getWave(1).data;
+        return java.util.Arrays.copyOf(wave, 44 + 5512);
+    }
+
+    /**
+     * A computer without a synthesizer, and with a sound device that may have a problem.
+     */
+    private static final class Computer implements AudioPlayer.Devices {
+
+        private long time = 1;
+        private Exception problem;
+        private int tries;
+        private int played;
+        private int closed;
+        private int synthesizers;
+
+        @Override
+        public Clip clip() {
+            tries++;
+            return (Clip) Proxy.newProxyInstance(Clip.class.getClassLoader(), new Class<?>[]{Clip.class}, (proxy, method, args) -> {
+                switch (method.getName()) {
+                    case "open" -> {
+                        if (problem != null) {
+                            throw problem;
+                        }
+                    }
+                    case "start" -> played++;
+                    case "close" -> closed++;
+                }
+                return null;
+            });
+        }
+
+        @Override
+        public Synthesizer synthesizer() throws MidiUnavailableException {
+            synthesizers++;
+            throw new MidiUnavailableException("none");
+        }
+
     }
 
     private static byte[] riff(String form, byte[]... chunks) {

@@ -14,6 +14,14 @@ public class SceneLoc {
     public int cycle;
     public int bitset;
     public byte info;
+    /**
+     * How far the entity is from {@link #x}, {@link #y}, {@link #z} and {@link #yaw}, which are whole
+     * numbers. Only the HD renderer uses this.
+     */
+    public float fractionX;
+    public float fractionY;
+    public float fractionZ;
+    public float fractionYaw;
 
     public boolean drawn() {
         return cycle == Scene.cycle;

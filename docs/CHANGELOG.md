@@ -11,14 +11,14 @@ phases they were made in.
 - Removed commons-math3 and commons-collections4. Upgraded commons-compress from 1.20 to 1.28.0,
   which fixes known vulnerabilities.
 - `IsaacRandom` replaces commons-math3's `ISAACRandom`, and reproduces its output exactly,
-  including its seeding. That seeding pads a short seed differently from classic 317 ISAAC, so a
-  server has to use the same rule.
+  including its seeding. That pads a short seed differently from classic 317 ISAAC, which makes no
+  difference to a server, because the client always passes a full one.
 - `LruCache` replaces `LRUMap`.
 - The window is created on the Swing event thread, and every thread now has a name.
 - Network and file streams are closed on every path, using try-with-resources.
 - Switch statements were converted to arrow form (checked against the compiled bytecode), along with
   switch expressions and `instanceof` patterns.
-- Removed the dead `initApplet` and the decompiler banners.
+- Removed the dead `initApplet` and all but one of the decompiler banners.
 - The client now starts with default settings when launched without arguments.
 - Added unit tests.
 
@@ -54,7 +54,8 @@ phases they were made in.
   - held-key state is published every tick
 - Packets bigger than the 5,000-byte receive buffer grow the buffer instead of logging you out.
 - After a successful reconnect, `tryReconnect()` closed the connection it had just opened, leaving
-  the player connected but frozen. It now closes the JAGGRAB socket, as the original client did.
+  the player connected but frozen. It no longer does. (It closed the JAGGRAB socket instead, and left
+  the lost connection open. Phase 10 closes the right one.)
 - Error handling: all 59 broad `catch` blocks were reviewed.
   - Catches around `Thread.sleep` now catch `InterruptedException` only.
   - `close()` calls are null-checked.
@@ -177,3 +178,143 @@ phases they were made in.
   `VERIFY_FILES` switch, off by default, which turns cache verification on if set to `true`.
 - Sound effects are no longer copied twice when played at full volume.
 - The cache-data tests open each cache file once, instead of leaking a file handle on every read.
+
+## Phase 9: HD mode, camera zoom and 2D drawing
+
+### HD mode
+
+- The graphics card draws the game world (OpenGL, through JOGL). This is the default. Typing `::ld`
+  goes back to normal mode and `::hd` turns HD mode on again. The client handles both commands itself
+  and never sends them to the server. `-Dclient.hd=false` starts it in normal mode.
+- The original engine still decides what is visible and in which order it's drawn. In HD mode it
+  hands its triangles to the graphics card instead of filling them itself, so colours, draw order and
+  draw distance stay the same. They're drawn at the window's own resolution with smoothed edges
+  (4× multisampling), instead of at 512×334 and then scaled up.
+- Interfaces, text, sprites, the minimap and the models inside interfaces are still drawn by the
+  original code, and laid over the 3D picture.
+- The game still runs at 50 ticks a second. HD mode draws a frame for every refresh of the screen and
+  shows the camera, players, NPCs and projectiles on their way between two ticks.
+- Only the picture changes. A test plays the same clicks, typing and camera turns in both modes and
+  compares the client's state, its menus and every byte it sends.
+- It needs OpenGL 3.3. The build includes JOGL's native code for macOS (Apple silicon and Intel),
+  Linux (x64 and ARM64) and Windows (x64), and JOGL picks the one that matches the computer. If HD
+  mode can't start, the game carries on in normal mode. Typing `::hd` then says so in the chatbox.
+- JOGL needs access to a few internal parts of Java, which only the jar's manifest asked for. Started
+  from an IDE, JOGL printed `Caught AppContextInfo(Bug 1004) InaccessibleObjectException`. `Relaunch`
+  now checks for the access and, if it's missing, starts Java again with it. While debugging it doesn't,
+  so `.vscode/launch.json` sets the same options for VS Code's Run and Debug buttons.
+- `HdScene` records a frame, `HdRenderer` draws it, `HdCanvas` shows it in the window, `FrameClock`
+  keeps the pace, and `Between` works out the positions between ticks.
+
+### Camera zoom
+
+- Turning the mouse wheel over the 3D view zooms: up to 9 clicks closer (0.42× the original distance)
+  and 5 clicks further away (1.61×). The camera glides there.
+- The wheel does nothing while an interface covers the view, a menu is open or a cutscene is playing.
+- The original decided which tiles are in view with a table made for its own fixed distances. `Scene`
+  now works it out exactly, for any distance. In normal mode this also draws some things at the edges
+  of the view that the original left out. Nothing it drew is missing.
+
+### Logging in
+
+- Enter in the password field logs in, like the login button. Enter in the username field moves on to
+  the password.
+- Keys pressed while the login is under way are forgotten, so pressing Enter twice logs in once.
+
+### 2D drawing
+
+- `Draw2D` can draw gradients (down, across, between four corners, and round, each with its own
+  transparency at both ends), light that adds to what's behind it, glows, soft shadows, rounded
+  rectangles, circles and smooth lines. Clipping areas can be nested.
+- `Image24` can draw a sprite scaled or tinted, and make greyscale and outlined copies.
+- A filled rectangle in an interface can fade to a second colour: set `IfType.gradientColor`. The
+  cache has no field for it, so none of the existing interfaces use it.
+- `PreviewDraw2D`, among the tests, shows all of it in a window.
+
+### Fixes
+
+- A key pressed at the same moment as the game was reading the last one could get lost, which showed
+  when typing fast.
+- `Draw2D.resetBounds()` left the middle of the drawing area where it was. `slide:` chat uses it.
+- A few interface colours in the cache have a digit too many. Only the colour itself is read now.
+
+### Tests
+
+- Tests cover the drawing methods, the zoom, the login form, the keyboard queue, the commands, the pace
+  of HD mode and what it records.
+- `HdPictureTest` draws real places with both renderers and compares the pictures. It's skipped on a
+  computer without OpenGL 3.3.
+- `HdNativesTest` checks that the build has the native code for every supported system.
+- HD mode has been run on macOS (Apple silicon). It hasn't been run on Linux or Windows yet.
+
+## Phase 10: Fixing what the audit found
+
+An audit went over the whole client, and this phase fixes what it found on the client's side. No packet
+changed, and neither did the login's encryption.
+
+### Nothing the server sends closes the client
+
+- Item, NPC, graphic, animation, model, interface, tab and player numbers are checked where they are read.
+  The client ignores one it doesn't have and writes a line about it to the log, once. Before, many of them
+  were stored and closed the whole client a moment later.
+- If the game still fails while updating or drawing, the player is logged out with a message on the title
+  screen and can log in again.
+- Text is read as ISO-8859-1, the way it is sent, so `£` shows instead of closing the client.
+- An interface that is a single button or text can be opened.
+
+### Logging in and lost connections
+
+- Logging in runs on its own thread. The title screen stays alive meanwhile and has a cancel button. If the
+  server keeps saying "try again", the client gives up after ten tries.
+- The lost connection is closed once the client is back in the game. Every lost connection and every failed
+  login used to leave a socket and a thread behind.
+- `Connection` is simpler: a queue of packets instead of a ring buffer. Closing it always ends its thread.
+- In HD mode the world stays visible behind "Connection lost" and "Loading - please wait".
+- The list of ignored names is cleared when another player logs in.
+
+### Loading and the cache
+
+- All five cache files share one lock. Two threads could damage the cache for good during a first start.
+- Loading no longer hangs or goes on without its files. It keeps trying until the server is there, says so,
+  and stops at once when the window is closed.
+- The cache goes into the player's own folder first. One that already exists somewhere else is still used.
+  Without a usable folder the client runs without a cache.
+- After a quiet spell the next new part of the map took over 6 seconds to download. Now it takes about one.
+- Downloads over HTTP work. The address used to be put together wrongly. They also have time limits now, and
+  JAGGRAB follows the port offset.
+- The client starts with Turkish and Azerbaijani settings.
+
+### The game
+
+- Dropping a very valuable stack, such as 2,500 noted crystal bows, no longer logs out everyone nearby.
+- Pointing at hundreds of items on the ground no longer closes the client.
+- Water and other blocked ground stays blocked when an object on it or next to it is taken away.
+- Players in different clothes no longer now and then look the same.
+- Objects with more than eight shapes, such as some roofs, no longer show the wrong piece.
+- The steps with model 1772 show. They were too deep for the table that sorts a model's faces.
+- See-through parts close to the camera have the right transparency in normal mode too.
+- Typing an amount above 2,147,483,647 sends the largest amount instead of 0.
+- A busy audio device no longer turns sound off until the next start: the client tries it again after ten
+  seconds. A sound that the device can't play is skipped.
+
+### Starting and stopping
+
+- `-Dclient.server=<name or address>` connects to a server on another computer.
+- The client writes a log, `client.0.log`, in the cache folder. If it crashes, it shows a message that says
+  where the log is, and ends with exit code 1.
+- On macOS an HD window no longer shows an old picture after coming out from behind other windows.
+- The window is called "oldscape client mod". The messages about web browsers are gone.
+
+### Cleanup
+
+- Names and comments that said something wrong are corrected, among them `MESSAGE_PRIVATE` (was
+  `MESSAGE_PUBLIC`), the start and end of forced movements, which way occluders run, walls and wall
+  decorations in `CollisionMap`, and which scale is the height.
+- Names left over from the decompiler, the last banner, methods that nothing used and explicit garbage
+  collections are gone.
+
+### Tests
+
+- 311 tests, up from 190. New ones cover reading packets, logging in, connections, downloading, loading, the
+  cache, crashes and blocked ground.
+- The build also passes on JDK 27.

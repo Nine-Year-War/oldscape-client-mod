@@ -51,7 +51,7 @@ public class IdkType {
             } else if ((code >= 60) && (code < 70)) {
                 headModelIDs[code - 60] = in.readU16();
             } else {
-                System.out.println("Error unrecognised identikit config code: " + code);
+                Log.warnOnce("Unknown identikit config code: " + code);
             }
         }
     }

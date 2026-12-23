@@ -2,10 +2,11 @@
  * The ISAAC stream cipher used to obfuscate packet opcodes.
  *
  * <p>This is a dependency-free replacement for {@code org.apache.commons.math3.random.ISAACRandom}
- * (commons-math3 has been unmaintained since 2016). It reproduces that implementation's output
+ * (commons-math3 is no longer maintained). It reproduces that implementation's output
  * exactly, including its seeding rule: when the seed is shorter than 256 words, the remaining words
- * are filled with a Mersenne-Twister-style recurrence rather than zeros. The server must use the
- * same rule, so do not "fix" this to classic ISAAC seeding without changing the server too.
+ * are filled with a Mersenne-Twister-style recurrence rather than zeros. The client never needs that,
+ * because it always passes 256 words of which all but the first four are zeros (see
+ * {@link LoginAttempt}). That is classic ISAAC, which is what servers use.
  *
  * <p>Equivalence with commons-math3 is checked by {@code IsaacRandomTest}.
  */

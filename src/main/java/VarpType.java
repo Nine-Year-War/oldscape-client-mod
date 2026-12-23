@@ -18,7 +18,7 @@ public class VarpType {
             instances[i].read(buffer);
         }
         if (buffer.position != buffer.data.length) {
-            System.out.println("varptype load mismatch");
+            Log.warn("varptype load mismatch");
         }
     }
 
@@ -41,7 +41,7 @@ public class VarpType {
             } else if (code == 10) {
                 in.readString();
             } else {
-                System.out.println("Error unrecognised varp config code: " + code);
+                Log.warnOnce("Unknown varp config code: " + code);
             }
         }
     }

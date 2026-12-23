@@ -1,4 +1,5 @@
 import java.util.Arrays;
+import java.util.Locale;
 
 /**
  * Utility class containing an assortment of string functions.
@@ -48,7 +49,7 @@ public class StringUtil {
     }
 
     public static long hashCode(String s) {
-        s = s.toUpperCase();
+        s = s.toUpperCase(Locale.ROOT);
         long hash = 0L;
         for (int i = 0; i < s.length(); i++) {
             hash = ((hash * 61L) + (long) s.charAt(i)) - 32L;

@@ -16,7 +16,7 @@ class OverheadLayoutTest {
         for (int d = 0; d <= 20; d++) {
             int chatY = 200;
             int barAnchor = chatY - d;
-            int y = OverheadLayout.chatYWithHealthBar(chatY, barAnchor, OverheadLayout.NONE);
+            int y = OverheadLayout.chatYWithHealthBar(chatY, barAnchor, OverheadLayout.NONE, 0);
 
             int barTop = barAnchor + OverheadLayout.BAR_TOP_OFFSET;
             assertTrue((y + TEXT_BELOW_BASELINE) < (barTop - 1), "d=" + d + ": text must end above the bar with a clear row");
@@ -26,7 +26,7 @@ class OverheadLayoutTest {
     @Test
     void chatClearsHeadIconsToo() {
         int iconsTop = 150;
-        int y = OverheadLayout.chatYWithHealthBar(200, 195, iconsTop);
+        int y = OverheadLayout.chatYWithHealthBar(200, 195, iconsTop, 0);
 
         assertEquals(iconsTop - OverheadLayout.CHAT_BAR_GAP, y);
         assertTrue((y + TEXT_BELOW_BASELINE) < iconsTop);
@@ -35,7 +35,17 @@ class OverheadLayoutTest {
     @Test
     void neverMovesChatDown() {
         // Already well above the bar (for example a very tall model): leave it.
-        assertEquals(100, OverheadLayout.chatYWithHealthBar(100, 195, OverheadLayout.NONE));
+        assertEquals(100, OverheadLayout.chatYWithHealthBar(100, 195, OverheadLayout.NONE, 0));
+    }
+
+    @Test
+    void movingTextStaysClearToo() {
+        for (int chatStyle : new int[]{1, 2, 3}) {
+            int below = OverheadLayout.effectExtentBelow(chatStyle);
+            int y = OverheadLayout.chatYWithHealthBar(200, 200, OverheadLayout.NONE, below);
+            assertTrue((y + below + TEXT_BELOW_BASELINE) < (200 + OverheadLayout.BAR_TOP_OFFSET - 1), "style " + chatStyle);
+        }
+        assertEquals(0, OverheadLayout.effectExtentBelow(0));
     }
 
 }

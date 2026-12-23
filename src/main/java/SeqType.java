@@ -178,7 +178,7 @@ public class SeqType {
             } else if (code == 12) {
                 buffer.read32();
             } else {
-                System.out.println("Error unrecognised seq config code: " + code);
+                Log.warnOnce("Unknown seq config code: " + code);
             }
         }
 

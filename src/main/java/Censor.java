@@ -1,4 +1,5 @@
 import java.io.IOException;
+import java.util.Locale;
 
 public class Censor {
 
@@ -111,14 +112,14 @@ public class Censor {
         filterCharacters(output);
 
         String trimmed = new String(output).trim();
-        output = trimmed.toLowerCase().toCharArray();
+        output = trimmed.toLowerCase(Locale.ROOT).toCharArray();
 
         filterTLD(output);
         filterBad(output);
         filterDomains(output);
         filterFragments(output);
 
-        String lowercase = trimmed.toLowerCase();
+        String lowercase = trimmed.toLowerCase(Locale.ROOT);
 
         for (String allowed : ALLOWLIST) {
             for (int i = -1; (i = lowercase.indexOf(allowed, i + 1)) != -1; ) {
@@ -218,73 +219,85 @@ public class Censor {
                 end++;
             }
             if (offset >= domain.length) {
-                boolean flag1 = false;
-                int k1 = method503(in, filteredAt, start);
-                int l1 = method504(filteredDot, end - 1, in);
-                if ((k1 > 2) || (l1 > 2)) {
-                    flag1 = true;
+                boolean filter = false;
+                int before = rateTextBeforeDomain(in, filteredAt, start);
+                int after = rateTextAfterDomain(filteredDot, end - 1, in);
+                if ((before > 2) || (after > 2)) {
+                    filter = true;
                 }
-                if (flag1) {
-                    for (int i2 = start; i2 < end; i2++) {
-                        in[i2] = '*';
+                if (filter) {
+                    for (int i = start; i < end; i++) {
+                        in[i] = '*';
                     }
                 }
             }
         }
     }
 
-    public static int method503(char[] ac, char[] ac1, int j) {
-        if (j == 0) {
+    /**
+     * How much the text in front of a possible address looks as if it belongs to one.
+     *
+     * @param filteredAt the text with "(a)" replaced by stars.
+     * @return 0 for another word, 1 for a symbol, 2 for nothing, 3 for an @ and 4 for "(a)".
+     */
+    public static int rateTextBeforeDomain(char[] in, char[] filteredAt, int start) {
+        if (start == 0) {
             return 2;
         }
-        for (int k = j - 1; k >= 0; k--) {
-            if (!isSymbol(ac[k])) {
+        for (int i = start - 1; i >= 0; i--) {
+            if (!isSymbol(in[i])) {
                 break;
             }
-            if (ac[k] == '@') {
+            if (in[i] == '@') {
                 return 3;
             }
         }
-        int l = 0;
-        for (int i1 = j - 1; i1 >= 0; i1--) {
-            if (!isSymbol(ac1[i1])) {
+        int stars = 0;
+        for (int i = start - 1; i >= 0; i--) {
+            if (!isSymbol(filteredAt[i])) {
                 break;
             }
-            if (ac1[i1] == '*') {
-                l++;
+            if (filteredAt[i] == '*') {
+                stars++;
             }
         }
-        if (l >= 3) {
+        if (stars >= 3) {
             return 4;
         }
-        return !isSymbol(ac[j - 1]) ? 0 : 1;
+        return !isSymbol(in[start - 1]) ? 0 : 1;
     }
 
-    public static int method504(char[] ac, int i, char[] ac1) {
-        if ((i + 1) == ac1.length) {
+    /**
+     * The same for what follows.
+     *
+     * @param filteredDot the text with "dot" replaced by stars.
+     * @return 0 for another word, 1 for a symbol, 2 for nothing, 3 for a dot or comma and 4 for "dot".
+     */
+    public static int rateTextAfterDomain(char[] filteredDot, int end, char[] in) {
+        if ((end + 1) == in.length) {
             return 2;
         }
-        for (int j = i + 1; j < ac1.length; j++) {
-            if (!isSymbol(ac1[j])) {
+        for (int i = end + 1; i < in.length; i++) {
+            if (!isSymbol(in[i])) {
                 break;
             }
-            if ((ac1[j] == '.') || (ac1[j] == ',')) {
+            if ((in[i] == '.') || (in[i] == ',')) {
                 return 3;
             }
         }
-        int k = 0;
-        for (int l = i + 1; l < ac1.length; l++) {
-            if (!isSymbol(ac[l])) {
+        int stars = 0;
+        for (int i = end + 1; i < in.length; i++) {
+            if (!isSymbol(filteredDot[i])) {
                 break;
             }
-            if (ac[l] == '*') {
-                k++;
+            if (filteredDot[i] == '*') {
+                stars++;
             }
         }
-        if (k >= 3) {
+        if (stars >= 3) {
             return 4;
         }
-        return !isSymbol(ac1[i + 1]) ? 0 : 1;
+        return !isSymbol(in[end + 1]) ? 0 : 1;
     }
 
     public static void filterTLD(char[] in) {
@@ -299,175 +312,192 @@ public class Censor {
         }
     }
 
-    // I stopped caring right here.
-    public static void filterTLD(char[] ac, char[] ac1, int i, char[] ac2, char[] ac3) {
-        if (ac1.length > ac3.length) {
+    /**
+     * Replaces everything that looks like an address with this ending by stars.
+     *
+     * @param type how sure it has to be: 1 for nothing but symbols around it, 2 for a dot in front or a slash
+     *             behind, 3 for a slash behind.
+     */
+    public static void filterTLD(char[] filteredSlash, char[] tld, int type, char[] filteredDot, char[] in) {
+        if (tld.length > in.length) {
             return;
         }
-        int j;
-        for (int k = 0; k <= (ac3.length - ac1.length); k += j) {
-            int l = k;
-            int i1 = 0;
-            j = 1;
-            while (l < ac3.length) {
-                int j1;
-                char c = ac3[l];
-                char c1 = '\0';
-                if ((l + 1) < ac3.length) {
-                    c1 = ac3[l + 1];
+        int stride;
+        for (int start = 0; start <= (in.length - tld.length); start += stride) {
+            int end = start;
+            int offset = 0;
+            stride = 1;
+            while (end < in.length) {
+                int charSize;
+                char b = in[end];
+                char c = '\0';
+                if ((end + 1) < in.length) {
+                    c = in[end + 1];
                 }
-                if ((i1 < ac1.length) && (((j1 = getEmulatedDomainCharSize(ac1[i1], c, c1))) > 0)) {
-                    l += j1;
-                    i1++;
+                if ((offset < tld.length) && (((charSize = getEmulatedDomainCharSize(tld[offset], b, c))) > 0)) {
+                    end += charSize;
+                    offset++;
                     continue;
                 }
-                if (i1 == 0) {
+                if (offset == 0) {
                     break;
                 }
-                if ((j1 = getEmulatedDomainCharSize(ac1[i1 - 1], c, c1)) > 0) {
-                    l += j1;
-                    if (i1 == 1) {
-                        j++;
+                if ((charSize = getEmulatedDomainCharSize(tld[offset - 1], b, c)) > 0) {
+                    end += charSize;
+                    if (offset == 1) {
+                        stride++;
                     }
                     continue;
                 }
-                if ((i1 >= ac1.length) || !isSymbol(c)) {
+                if ((offset >= tld.length) || !isSymbol(b)) {
                     break;
                 }
-                l++;
+                end++;
             }
-            if (i1 >= ac1.length) {
-                boolean flag1 = false;
-                int k1 = method507(ac3, k, ac2);
-                int l1 = method508(ac3, ac, l - 1);
-                if ((i == 1) && (k1 > 0) && (l1 > 0)) {
-                    flag1 = true;
+            if (offset >= tld.length) {
+                boolean filter = false;
+                int before = rateTextBeforeTLD(in, start, filteredDot);
+                int after = rateTextAfterTLD(in, filteredSlash, end - 1);
+                if ((type == 1) && (before > 0) && (after > 0)) {
+                    filter = true;
                 }
-                if ((i == 2) && (((k1 > 2) && (l1 > 0)) || ((k1 > 0) && (l1 > 2)))) {
-                    flag1 = true;
+                if ((type == 2) && (((before > 2) && (after > 0)) || ((before > 0) && (after > 2)))) {
+                    filter = true;
                 }
-                if ((i == 3) && (k1 > 0) && (l1 > 2)) {
-                    flag1 = true;
+                if ((type == 3) && (before > 0) && (after > 2)) {
+                    filter = true;
                 }
-                if (flag1) {
-                    int i2 = k;
-                    int j2 = l - 1;
-                    if (k1 > 2) {
-                        if (k1 == 4) {
-                            boolean flag2 = false;
-                            for (int l2 = i2 - 1; l2 >= 0; l2--) {
-                                if (flag2) {
-                                    if (ac2[l2] != '*') {
+                if (filter) {
+                    int first = start;
+                    int last = end - 1;
+                    if (before > 2) {
+                        if (before == 4) {
+                            boolean found = false;
+                            for (int i = first - 1; i >= 0; i--) {
+                                if (found) {
+                                    if (filteredDot[i] != '*') {
                                         break;
                                     }
-                                    i2 = l2;
-                                } else if (ac2[l2] == '*') {
-                                    i2 = l2;
-                                    flag2 = true;
+                                    first = i;
+                                } else if (filteredDot[i] == '*') {
+                                    first = i;
+                                    found = true;
                                 }
                             }
                         }
-                        boolean flag3 = false;
-                        for (int i3 = i2 - 1; i3 >= 0; i3--) {
-                            if (flag3) {
-                                if (isSymbol(ac3[i3])) {
+                        boolean found = false;
+                        for (int i = first - 1; i >= 0; i--) {
+                            if (found) {
+                                if (isSymbol(in[i])) {
                                     break;
                                 }
-                                i2 = i3;
-                            } else if (!isSymbol(ac3[i3])) {
-                                flag3 = true;
-                                i2 = i3;
+                                first = i;
+                            } else if (!isSymbol(in[i])) {
+                                found = true;
+                                first = i;
                             }
                         }
                     }
-                    if (l1 > 2) {
-                        if (l1 == 4) {
-                            boolean flag4 = false;
-                            for (int j3 = j2 + 1; j3 < ac3.length; j3++) {
-                                if (flag4) {
-                                    if (ac[j3] != '*') {
+                    if (after > 2) {
+                        if (after == 4) {
+                            boolean found = false;
+                            for (int i = last + 1; i < in.length; i++) {
+                                if (found) {
+                                    if (filteredSlash[i] != '*') {
                                         break;
                                     }
-                                    j2 = j3;
-                                } else if (ac[j3] == '*') {
-                                    j2 = j3;
-                                    flag4 = true;
+                                    last = i;
+                                } else if (filteredSlash[i] == '*') {
+                                    last = i;
+                                    found = true;
                                 }
                             }
                         }
-                        boolean flag5 = false;
-                        for (int k3 = j2 + 1; k3 < ac3.length; k3++) {
-                            if (flag5) {
-                                if (isSymbol(ac3[k3])) {
+                        boolean found = false;
+                        for (int i = last + 1; i < in.length; i++) {
+                            if (found) {
+                                if (isSymbol(in[i])) {
                                     break;
                                 }
-                                j2 = k3;
-                            } else if (!isSymbol(ac3[k3])) {
-                                flag5 = true;
-                                j2 = k3;
+                                last = i;
+                            } else if (!isSymbol(in[i])) {
+                                found = true;
+                                last = i;
                             }
                         }
                     }
-                    for (int k2 = i2; k2 <= j2; k2++) {
-                        ac3[k2] = '*';
+                    for (int i = first; i <= last; i++) {
+                        in[i] = '*';
                     }
                 }
             }
         }
     }
 
-    public static int method507(char[] ac, int j, char[] ac1) {
-        if (j == 0) {
+    /**
+     * How much the text in front of an ending such as "com" looks as if it belongs to an address.
+     *
+     * @param filteredDot the text with "dot" replaced by stars.
+     * @return 0 for another word, 1 for a symbol, 2 for nothing, 3 for a dot or comma and 4 for "dot".
+     */
+    public static int rateTextBeforeTLD(char[] in, int start, char[] filteredDot) {
+        if (start == 0) {
             return 2;
         }
-        for (int k = j - 1; k >= 0; k--) {
-            if (!isSymbol(ac[k])) {
+        for (int i = start - 1; i >= 0; i--) {
+            if (!isSymbol(in[i])) {
                 break;
             }
-            if ((ac[k] == ',') || (ac[k] == '.')) {
+            if ((in[i] == ',') || (in[i] == '.')) {
                 return 3;
             }
         }
-        int l = 0;
-        for (int i1 = j - 1; i1 >= 0; i1--) {
-            if (!isSymbol(ac1[i1])) {
+        int stars = 0;
+        for (int i = start - 1; i >= 0; i--) {
+            if (!isSymbol(filteredDot[i])) {
                 break;
             }
-            if (ac1[i1] == '*') {
-                l++;
+            if (filteredDot[i] == '*') {
+                stars++;
             }
         }
-        if (l >= 3) {
+        if (stars >= 3) {
             return 4;
         }
-        return !isSymbol(ac[j - 1]) ? 0 : 1;
+        return !isSymbol(in[start - 1]) ? 0 : 1;
     }
 
-    public static int method508(char[] ac, char[] ac1, int i) {
-        if ((i + 1) == ac.length) {
+    /**
+     * The same for what follows.
+     *
+     * @param filteredSlash the text with "slash" replaced by stars.
+     * @return 0 for another word, 1 for a symbol, 2 for nothing, 3 for a slash and 4 for "slash".
+     */
+    public static int rateTextAfterTLD(char[] in, char[] filteredSlash, int end) {
+        if ((end + 1) == in.length) {
             return 2;
         }
-        for (int j = i + 1; j < ac.length; j++) {
-            if (!isSymbol(ac[j])) {
+        for (int i = end + 1; i < in.length; i++) {
+            if (!isSymbol(in[i])) {
                 break;
             }
-            if ((ac[j] == '\\') || (ac[j] == '/')) {
+            if ((in[i] == '\\') || (in[i] == '/')) {
                 return 3;
             }
         }
-        int k = 0;
-        for (int l = i + 1; l < ac.length; l++) {
-            if (!isSymbol(ac1[l])) {
+        int stars = 0;
+        for (int i = end + 1; i < in.length; i++) {
+            if (!isSymbol(filteredSlash[i])) {
                 break;
             }
-            if (ac1[l] == '*') {
-                k++;
+            if (filteredSlash[i] == '*') {
+                stars++;
             }
         }
-        if (k >= 5) {
+        if (stars >= 5) {
             return 4;
         }
-        return !isSymbol(ac[i + 1]) ? 0 : 1;
+        return !isSymbol(in[end + 1]) ? 0 : 1;
     }
 
     private static void filter(byte[][] badCombinations, char[] in, char[] fragment) {

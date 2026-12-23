@@ -88,6 +88,17 @@ public class BitmapFont {
     }
 
     /**
+     * The fonts have 256 characters. Any other takes no space and is not drawn.
+     */
+    private int advance(char c) {
+        return (c < charAdvance.length) ? charAdvance[c] : 0;
+    }
+
+    private boolean isDrawn(char c) {
+        return (c != ' ') && (c < charMask.length);
+    }
+
+    /**
      * Draws a right aligned string. <b>Note:</b> This method is not taggable.
      *
      * @param s   the string.
@@ -139,7 +150,7 @@ public class BitmapFont {
             if ((s.charAt(k) == '@') && ((k + 4) < s.length()) && (s.charAt(k + 4) == '@')) {
                 k += 4;
             } else {
-                w += charAdvance[s.charAt(k)];
+                w += advance(s.charAt(k));
             }
         }
         return w;
@@ -157,7 +168,7 @@ public class BitmapFont {
         }
         int w = 0;
         for (int k = 0; k < s.length(); k++) {
-            w += charAdvance[s.charAt(k)];
+            w += advance(s.charAt(k));
         }
         return w;
     }
@@ -177,10 +188,10 @@ public class BitmapFont {
         y -= height;
         for (int i = 0; i < s.length(); i++) {
             char c = s.charAt(i);
-            if (c != ' ') {
+            if (isDrawn(c)) {
                 fillMaskedRect(charMask[c], x + charOffsetX[c], y + charOffsetY[c], charMaskWidth[c], charMaskHeight[c], rgb);
             }
-            x += charAdvance[c];
+            x += advance(c);
         }
     }
 
@@ -201,10 +212,10 @@ public class BitmapFont {
         y -= height;
         for (int i = 0; i < s.length(); i++) {
             char c = s.charAt(i);
-            if (c != ' ') {
+            if (isDrawn(c)) {
                 fillMaskedRect(charMask[c], x + charOffsetX[c], y + charOffsetY[c] + (int) (Math.sin(((double) i / 2D) + ((double) cycle / 5D)) * 5D), charMaskWidth[c], charMaskHeight[c], rgb);
             }
-            x += charAdvance[c];
+            x += advance(c);
         }
     }
 
@@ -225,10 +236,10 @@ public class BitmapFont {
         y -= height;
         for (int i = 0; i < s.length(); i++) {
             char c = s.charAt(i);
-            if (c != ' ') {
+            if (isDrawn(c)) {
                 fillMaskedRect(charMask[c], x + charOffsetX[c] + (int) (Math.sin(((double) i / 5D) + ((double) cycle / 5D)) * 5D), y + charOffsetY[c] + (int) (Math.sin(((double) i / 3D) + ((double) cycle / 5D)) * 5D), charMaskWidth[c], charMaskHeight[c], rgb);
             }
-            x += charAdvance[c];
+            x += advance(c);
         }
     }
 
@@ -259,11 +270,11 @@ public class BitmapFont {
         for (int i = 0; i < s.length(); i++) {
             char c = s.charAt(i);
 
-            if (c != ' ') {
+            if (isDrawn(c)) {
                 fillMaskedRect(charMask[c], x + charOffsetX[c], y + charOffsetY[c] + (int) (Math.sin(((double) i / 1.5D) + (double) cycle) * amplitude), charMaskWidth[c], charMaskHeight[c], rgb);
             }
 
-            x += charAdvance[c];
+            x += advance(c);
         }
     }
 
@@ -300,14 +311,14 @@ public class BitmapFont {
             } else {
                 char c = s.charAt(i);
 
-                if (c != ' ') {
+                if (isDrawn(c)) {
                     if (shadowed) {
                         fillMaskedRect(charMask[c], x + charOffsetX[c] + 1, y + charOffsetY[c] + 1, charMaskWidth[c], charMaskHeight[c], 0);
                     }
                     fillMaskedRect(charMask[c], x + charOffsetX[c], y + charOffsetY[c], charMaskWidth[c], charMaskHeight[c], rgb);
                 }
 
-                x += charAdvance[c];
+                x += advance(c);
             }
         }
 
@@ -344,13 +355,13 @@ public class BitmapFont {
                 i += 4;
             } else {
                 char c = s.charAt(i);
-                if (c != ' ') {
+                if (isDrawn(c)) {
                     if (shadowed) {
                         fillMaskedRect(charMask[c], x + charOffsetX[c] + 1, y + charOffsetY[c] + 1, charMaskWidth[c], charMaskHeight[c], 0, 192);
                     }
                     fillMaskedRect(charMask[c], x + charOffsetX[c], y + charOffsetY[c], charMaskWidth[c], charMaskHeight[c], rgb, alpha);
                 }
-                x += charAdvance[c];
+                x += advance(c);
                 if ((random.nextInt() & 3) == 0) {
                     x++;
                 }
@@ -499,16 +510,12 @@ public class BitmapFont {
     }
 
     public void fillMaskedRect(byte[] mask, int maskOff, int maskStep, int[] dst, int dstOff, int dstStep, int w, int h, int rgb, int alpha) {
-        rgb = ((((rgb & 0xff00ff) * alpha) & 0xff00ff00) + (((rgb & 0xff00) * alpha) & 0xff0000)) >> 8;
-        alpha = 256 - alpha;
         for (int y = -h; y < 0; y++) {
             for (int x = -w; x < 0; x++) {
                 if (mask[maskOff++] != 0) {
-                    int dstRGB = dst[dstOff];
-                    dst[dstOff++] = (((((dstRGB & 0xff00ff) * alpha) & 0xff00ff00) + (((dstRGB & 0xff00) * alpha) & 0xff0000)) >> 8) + rgb;
-                } else {
-                    dstOff++;
+                    dst[dstOff] = Draw2D.blend(dst[dstOff], rgb, alpha);
                 }
+                dstOff++;
             }
             dstOff += dstStep;
             maskOff += maskStep;

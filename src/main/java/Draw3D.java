@@ -1,13 +1,13 @@
 public class Draw3D {
 
     /**
-     * A lookup table for 1 / n in 16.16 fixed integer form for values [0...2048]. See below for usages.
+     * A lookup table for 1 / n in 16.16 fixed integer form for values [0...2047]. See below for usages.
      *
      * @see Model#drawNearClippedFace(int)
      */
     public static final int[] reciprocal16 = new int[2048];
     /**
-     * A lookup table for (1 / n) in 17.15 fixed integer form for values [0...512]. See below for usages.
+     * A lookup table for (1 / n) in 17.15 fixed integer form for values [0...511]. See below for usages.
      *
      * @see #drawGouraudScanline(int[], int, int, int, int, int)
      * @see #drawTexturedScanline(int[], int[], int, int, int, int, int, int, int, int, int, int, int, int, int)
@@ -59,10 +59,10 @@ public class Draw3D {
     public static int cycle;
 
     /**
-     * A lookup table for HSL->RGB. A one dimensional representation of a 128x512 image. The structure of the HSL
+     * A lookup table for HSL to RGB. A one dimensional representation of a 128x512 image. The structure of the HSL
      * colors is as follows:
      * <p>
-     * (hue << 10) | (saturation << 7) | lightness
+     * {@code (hue << 10) | (saturation << 7) | lightness}
      * <p>
      * Interpolation of colors is possible since the lightness component is the least significant, allowing any
      * difference values to be the difference in lightness between two colors.
@@ -71,6 +71,11 @@ public class Draw3D {
      */
     public static int[] palette = new int[0x10000];
     public static int[][] texturePalette = new int[50][];
+    /**
+     * Goes up whenever {@link #palette} and {@link #texturePalette} change, so that copies of them can
+     * be kept up to date.
+     */
+    public static int paletteVersion;
 
     static {
         for (int i = 1; i < 512; i++) {
@@ -397,6 +402,33 @@ public class Draw3D {
         for (int textureID = 0; textureID < 50; textureID++) {
             pushTexture(textureID);
         }
+        paletteVersion++;
+    }
+
+    /**
+     * A texture for the HD renderer: 128 by 128 pixels of 0xAARRGGBB, solid except where the software
+     * renderer skips pixels. All see-through if there is no such texture.
+     */
+    public static int[] getOpaqueTexels(int textureID) {
+        int[] texels = new int[128 * 128];
+        Image8 texture = textures[textureID];
+
+        if ((texture == null) || (texturePalette[textureID] == null)) {
+            return texels;
+        }
+
+        int[] palette = texturePalette[textureID];
+        int shift = (texture.width == 64) ? 1 : 0; // 64x64 textures are drawn at twice their size
+
+        for (int y = 0; y < 128; y++) {
+            for (int x = 0; x < 128; x++) {
+                int rgb = palette[texture.pixels[(x >> shift) + ((y >> shift) * texture.width)]];
+                if ((rgb & 0xf8f8ff) != 0) {
+                    texels[x + (y * 128)] = 0xff000000 | rgb;
+                }
+            }
+        }
+        return texels;
     }
 
     /**
@@ -901,10 +933,10 @@ public class Draw3D {
                     rgb = palette[color0 >> 8];
                     color0 += colorStep;
                     rgb = ((((rgb & 0xff00ff) * invAlpha) >> 8) & 0xff00ff) + ((((rgb & 0xff00) * invAlpha) >> 8) & 0xff00);
-                    dst[offset++] = rgb + ((((dst[offset] & 0xff00ff) * alpha) >> 8) & 0xff00ff) + ((((dst[offset] & 0xff00) * alpha) >> 8) & 0xff00);
-                    dst[offset++] = rgb + ((((dst[offset] & 0xff00ff) * alpha) >> 8) & 0xff00ff) + ((((dst[offset] & 0xff00) * alpha) >> 8) & 0xff00);
-                    dst[offset++] = rgb + ((((dst[offset] & 0xff00ff) * alpha) >> 8) & 0xff00ff) + ((((dst[offset] & 0xff00) * alpha) >> 8) & 0xff00);
-                    dst[offset++] = rgb + ((((dst[offset] & 0xff00ff) * alpha) >> 8) & 0xff00ff) + ((((dst[offset] & 0xff00) * alpha) >> 8) & 0xff00);
+                    dst[offset++] = rgb + fade(dst[offset], alpha);
+                    dst[offset++] = rgb + fade(dst[offset], alpha);
+                    dst[offset++] = rgb + fade(dst[offset], alpha);
+                    dst[offset++] = rgb + fade(dst[offset], alpha);
                 }
 
                 length = (x1 - x0) & 3;
@@ -913,7 +945,7 @@ public class Draw3D {
                     rgb = palette[color0 >> 8];
                     rgb = ((((rgb & 0xff00ff) * invAlpha) >> 8) & 0xff00ff) + ((((rgb & 0xff00) * invAlpha) >> 8) & 0xff00);
                     do {
-                        dst[offset++] = rgb + ((((dst[offset] & 0xff00ff) * alpha) >> 8) & 0xff00ff) + ((((dst[offset] & 0xff00) * alpha) >> 8) & 0xff00);
+                        dst[offset++] = rgb + fade(dst[offset], alpha);
                     } while (--length > 0);
                 }
             }
@@ -959,8 +991,16 @@ public class Draw3D {
             rgb = ((((rgb & 0xff00ff) * invAlpha) >> 8) & 0xff00ff) + ((((rgb & 0xff00) * invAlpha) >> 8) & 0xff00);
             // If you want to fix the lines in transparent models like ghostly or bank booths, change dst[offset++] to
             // dst[offset] and on the next line below put offset++
-            dst[offset++] = rgb + ((((dst[offset] & 0xff00ff) * alpha) >> 8) & 0xff00ff) + ((((dst[offset] & 0xff00) * alpha) >> 8) & 0xff00);
+            dst[offset++] = rgb + fade(dst[offset], alpha);
         } while (--length > 0);
+    }
+
+    /**
+     * What is left of a pixel under a translucent face. That goes for how see-through the pixel is too
+     * (its top byte, see {@link Draw2D}), which is always 0 unless this is drawn over an HD scene.
+     */
+    private static int fade(int rgb, int alpha) {
+        return ((((rgb >>> 24) * alpha) >> 8) << 24) + ((((rgb & 0xff00ff) * alpha) >> 8) & 0xff00ff) + ((((rgb & 0xff00) * alpha) >> 8) & 0xff00);
     }
 
     public static void fillTriangle(int y0, int y1, int y2, int x0, int x1, int x2, int color) {
@@ -1297,14 +1337,14 @@ public class Draw3D {
 
         while (--length >= 0) {
             // to fix lines in transparent things: change index operand to 'offset' and add 'offset++' below each line
-            dst[offset++] = rgb + ((((dst[offset] & 0xff00ff) * alpha) >> 8) & 0xff00ff) + ((((dst[offset] & 0xff00) * alpha) >> 8) & 0xff00);
-            dst[offset++] = rgb + ((((dst[offset] & 0xff00ff) * alpha) >> 8) & 0xff00ff) + ((((dst[offset] & 0xff00) * alpha) >> 8) & 0xff00);
-            dst[offset++] = rgb + ((((dst[offset] & 0xff00ff) * alpha) >> 8) & 0xff00ff) + ((((dst[offset] & 0xff00) * alpha) >> 8) & 0xff00);
-            dst[offset++] = rgb + ((((dst[offset] & 0xff00ff) * alpha) >> 8) & 0xff00ff) + ((((dst[offset] & 0xff00) * alpha) >> 8) & 0xff00);
+            dst[offset++] = rgb + fade(dst[offset], alpha);
+            dst[offset++] = rgb + fade(dst[offset], alpha);
+            dst[offset++] = rgb + fade(dst[offset], alpha);
+            dst[offset++] = rgb + fade(dst[offset], alpha);
         }
 
         for (length = (x1 - x0) & 3; --length >= 0; ) {
-            dst[offset++] = rgb + ((((dst[offset] & 0xff00ff) * alpha) >> 8) & 0xff00ff) + ((((dst[offset] & 0xff00) * alpha) >> 8) & 0xff00);
+            dst[offset++] = rgb + fade(dst[offset], alpha);
         }
     }
 

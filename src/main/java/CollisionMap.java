@@ -18,6 +18,13 @@ public class CollisionMap {
     public static final int FLAG_BLOCK_PROJECTILE_SW = 0x8000;
     public static final int FLAG_BLOCK_PROJECTILE_W = 0x10000;
     public static final int FLAG_BLOCK_PROJECTILE = 0x20000;
+    /**
+     * Ground that nobody can walk on, such as water.
+     */
+    public static final int FLAG_BLOCK_FLOOR = 0x200000;
+    /**
+     * There is no map here.
+     */
     public static final int FLAG_UNINITIALIZED = 0x1000000;
     public static final int FLAG_CLOSED = 0xFFFFFF;
 
@@ -169,7 +176,7 @@ public class CollisionMap {
     }
 
     public void addSolid(int x, int z) {
-        flags[x][z] |= FLAG_UNINITIALIZED;
+        flags[x][z] |= FLAG_BLOCK_FLOOR;
     }
 
     public void add(int x, int z, int flags) {
@@ -303,10 +310,13 @@ public class CollisionMap {
     }
 
     public void removeSolid(int x, int z) {
-        flags[x][z] &= 0xdfffff;
+        flags[x][z] &= 0xffffff - FLAG_BLOCK_FLOOR;
     }
 
-    public boolean reachedDestination(int sx, int sz, int dx, int dz, int rotation, int type) {
+    /**
+     * Whether someone at (sx, sz) can touch the wall at (dx, dz).
+     */
+    public boolean reachedWall(int sx, int sz, int dx, int dz, int type, int rotation) {
         if ((sx == dx) && (sz == dz)) {
             return true;
         }
@@ -400,7 +410,10 @@ public class CollisionMap {
         return false;
     }
 
-    public boolean reachedWall(int sx, int sz, int dx, int dz, int type, int rotation) {
+    /**
+     * Whether someone at (sx, sz) can touch the wall decoration at (dx, dz).
+     */
+    public boolean reachedWallDecoration(int sx, int sz, int dx, int dz, int type, int rotation) {
         if ((sx == dx) && (sz == dz)) {
             return true;
         }

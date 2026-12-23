@@ -1,3 +1,5 @@
+import java.util.Locale;
+
 public final class ChatCompression {
 
     private static final char[] charBuffer = new char[100];
@@ -12,7 +14,11 @@ public final class ChatCompression {
             ' ', '!', '?', '.', ',', ':', ';', '(', ')', '-', '&', '*', '\\', '\'', '@', '#', '+', '=', '£', '$', '%', '"', '[', ']'
     };
 
-    private static final int RANGE = ' ' + '£'; // least significant char + most significant char (in terms of value)
+    /**
+     * Characters from the 14th on take two parts of four bits, starting with 13. So together they are from
+     * 208 on, and 208 stands for entry 13.
+     */
+    private static final int RANGE = (13 << 4) - 13;
 
     public static String unpack(int length, Buffer in) {
         int pos = 0;
@@ -69,7 +75,7 @@ public final class ChatCompression {
         if (in.length() > 80) {
             in = in.substring(0, 80);
         }
-        in = in.toLowerCase();
+        in = in.toLowerCase(Locale.ROOT);
 
         int carry = -1;
         for (int i = 0; i < in.length(); i++) {

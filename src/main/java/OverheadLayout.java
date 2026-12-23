@@ -39,18 +39,12 @@ final class OverheadLayout {
     /**
      * Returns the chat baseline to use while the health bar is showing.
      *
-     * @param chatY      the chat baseline from projecting the top of the head.
-     * @param barAnchorY the health bar anchor's screen y.
-     * @param iconsTop   the top row of the highest head icon or hint arrow drawn for this entity,
-     *                   or {@link #NONE}.
-     */
-    static int chatYWithHealthBar(int chatY, int barAnchorY, int iconsTop) {
-        return chatYWithHealthBar(chatY, barAnchorY, iconsTop, 0);
-    }
-
-    /**
-     * As {@link #chatYWithHealthBar(int, int, int)}, for text whose effect reaches
-     * {@code effectBelow} rows further down than plain text (see {@link #effectExtentBelow}).
+     * @param chatY       the chat baseline from projecting the top of the head.
+     * @param barAnchorY  the health bar anchor's screen y.
+     * @param iconsTop    the top row of the highest head icon or hint arrow drawn for this entity,
+     *                    or {@link #NONE}.
+     * @param effectBelow how many rows further down than plain text its effect reaches (see
+     *                    {@link #effectExtentBelow}).
      */
     static int chatYWithHealthBar(int chatY, int barAnchorY, int iconsTop, int effectBelow) {
         int gap = CHAT_BAR_GAP + effectBelow;

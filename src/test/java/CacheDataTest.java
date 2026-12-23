@@ -130,6 +130,26 @@ class CacheDataTest {
         }
     }
 
+    /**
+     * Some colours in the cache have a digit too many, such as 0xf342e10. The top byte of a pixel says how
+     * much of the world shows through it in HD mode, so it must not come from there.
+     */
+    @ParameterizedTest
+    @ValueSource(strings = {"317", "377"})
+    void interfaceColoursAreSolid(String revision) throws IOException {
+        Cache cache = Cache.open(revision);
+        IfType.instances = null;
+        IfType.unpack(new FileArchive(cache.archive(3)), null, null);
+        int checked = 0;
+        for (IfType type : IfType.instances) {
+            if (type != null) {
+                assertEquals(0, (type.color | type.activeColor | type.hoverColor | type.activeHoverColor) >>> 24, revision + " cache, interface " + type.id);
+                checked++;
+            }
+        }
+        assertTrue(checked > 10_000, checked + " interface parts");
+    }
+
     private static void assertSameSprite(Image24 expected, Image24 actual, String what) {
         assertNotNull(actual, what);
         assertEquals(expected.width, actual.width, what + " width");

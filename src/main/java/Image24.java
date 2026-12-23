@@ -25,6 +25,9 @@ public class Image24 extends DoublyLinkedList.Node {
             MediaTracker tracker = new MediaTracker(component);
             tracker.addImage(image, 0);
             tracker.waitForAll();
+            if (tracker.isErrorAny()) {
+                throw new IOException("Not a picture");
+            }
             width = image.getWidth(component);
             height = image.getHeight(component);
             cropW = width;
@@ -36,6 +39,11 @@ public class Image24 extends DoublyLinkedList.Node {
             pixelgrabber.grabPixels();
         } catch (Exception e) {
             Log.warn("Could not decode a JPEG image", e);
+            pixels = new int[0];
+            width = 0;
+            height = 0;
+            cropW = 0;
+            cropH = 0;
         }
     }
 
@@ -308,20 +316,133 @@ public class Image24 extends DoublyLinkedList.Node {
     }
 
     public void copyPixelsAlpha(int srcOff, int w, int[] dst, int[] src, int srcStep, int h, int dstStep, int alpha, int dstOff) {
-        int invAlpha = 256 - alpha;
         for (int k2 = -h; k2 < 0; k2++) {
             for (int l2 = -w; l2 < 0; l2++) {
                 int srcRGB = src[srcOff++];
                 if (srcRGB != 0) {
-                    int dstRGB = dst[dstOff];
-                    dst[dstOff++] = (((((srcRGB & 0xff00ff) * alpha) + ((dstRGB & 0xff00ff) * invAlpha)) & 0xff00ff00) + ((((srcRGB & 0xff00) * alpha) + ((dstRGB & 0xff00) * invAlpha)) & 0xff0000)) >> 8;
-                } else {
-                    dstOff++;
+                    dst[dstOff] = Draw2D.blend(dst[dstOff], srcRGB, alpha);
                 }
+                dstOff++;
             }
             dstOff += dstStep;
             srcOff += srcStep;
         }
+    }
+
+    /**
+     * Draws the sprite, blank border included, stretched to {@code width} by {@code height}. Pixels
+     * are repeated or skipped rather than smoothed, to keep the look of the art.
+     */
+    public void drawScaled(int x, int y, int width, int height, int alpha) {
+        for (int dstY = Math.max(Draw2D.top, y); dstY < Math.min(Draw2D.bottom, y + height); dstY++) {
+            int srcY = (((dstY - y) * cropH) / height) - cropY;
+            if ((srcY < 0) || (srcY >= this.height)) {
+                continue;
+            }
+            for (int dstX = Math.max(Draw2D.left, x); dstX < Math.min(Draw2D.right, x + width); dstX++) {
+                int srcX = (((dstX - x) * cropW) / width) - cropX;
+                if ((srcX < 0) || (srcX >= this.width)) {
+                    continue;
+                }
+                int rgb = pixels[srcX + (srcY * this.width)];
+                if (rgb != 0) {
+                    int offset = dstX + (dstY * Draw2D.width);
+                    Draw2D.pixels[offset] = Draw2D.blend(Draw2D.pixels[offset], rgb, alpha);
+                }
+            }
+        }
+    }
+
+    /**
+     * Draws the sprite with its colours moved towards {@code rgb}: 0 leaves them as they are, 256
+     * fills its shape with that colour.
+     */
+    public void drawTinted(int x, int y, int rgb, int amount) {
+        x += cropX;
+        y += cropY;
+        for (int dstY = Math.max(Draw2D.top, y); dstY < Math.min(Draw2D.bottom, y + height); dstY++) {
+            for (int dstX = Math.max(Draw2D.left, x); dstX < Math.min(Draw2D.right, x + width); dstX++) {
+                int src = pixels[(dstX - x) + ((dstY - y) * width)];
+                if (src != 0) {
+                    Draw2D.pixels[dstX + (dstY * Draw2D.width)] = Draw2D.blend(src & 0xffffff, rgb, amount);
+                }
+            }
+        }
+    }
+
+    /**
+     * Mirrors the sprite left to right.
+     */
+    public void flipHorizontally() {
+        for (int y = 0; y < height; y++) {
+            int row = y * width;
+            for (int x = 0; x < (width / 2); x++) {
+                int other = (row + width) - 1 - x;
+                int rgb = pixels[row + x];
+                pixels[row + x] = pixels[other];
+                pixels[other] = rgb;
+            }
+        }
+        cropX = cropW - width - cropX;
+    }
+
+    /**
+     * Turns the sprite upside down.
+     */
+    public void flipVertically() {
+        for (int x = 0; x < width; x++) {
+            for (int y = 0; y < (height / 2); y++) {
+                int other = x + ((height - 1 - y) * width);
+                int rgb = pixels[x + (y * width)];
+                pixels[x + (y * width)] = pixels[other];
+                pixels[other] = rgb;
+            }
+        }
+        cropY = cropH - height - cropY;
+    }
+
+    /**
+     * A copy without colour, as for something that is switched off.
+     */
+    public Image24 toGreyscale() {
+        Image24 copy = blankCopy(0);
+        for (int i = 0; i < pixels.length; i++) {
+            int rgb = pixels[i];
+            if (rgb != 0) {
+                int grey = ((((rgb >> 16) & 0xff) * 77) + (((rgb >> 8) & 0xff) * 150) + ((rgb & 0xff) * 29)) >> 8;
+                copy.pixels[i] = Math.max(grey, 1) * 0x010101; // 0 would be see-through
+            }
+        }
+        return copy;
+    }
+
+    /**
+     * A copy with a one pixel outline around everything that is not see-through. It is one pixel
+     * larger on each side, but the picture itself is drawn in the same place.
+     */
+    public Image24 withOutline(int rgb) {
+        Image24 copy = blankCopy(1);
+        for (int y = 0; y < copy.height; y++) {
+            for (int x = 0; x < copy.width; x++) {
+                int inside = pixelAt(x - 1, y - 1);
+                boolean touches = (pixelAt(x - 2, y - 1) != 0) || (pixelAt(x, y - 1) != 0) || (pixelAt(x - 1, y - 2) != 0) || (pixelAt(x - 1, y) != 0);
+                copy.pixels[x + (y * copy.width)] = (inside != 0) ? inside : (touches ? rgb : 0);
+            }
+        }
+        return copy;
+    }
+
+    private int pixelAt(int x, int y) {
+        return ((x < 0) || (y < 0) || (x >= width) || (y >= height)) ? 0 : pixels[x + (y * width)];
+    }
+
+    private Image24 blankCopy(int border) {
+        Image24 copy = new Image24(width + (2 * border), height + (2 * border));
+        copy.cropX = cropX - border;
+        copy.cropY = cropY - border;
+        copy.cropW = cropW;
+        copy.cropH = cropH;
+        return copy;
     }
 
     public void drawRotatedMasked(int x, int y, int width, int height, int anchorX, int anchorY, int zoom, int angle, int[] lineLengths, int[] lineOffsets) {
@@ -350,8 +471,8 @@ public class Image24 extends DoublyLinkedList.Node {
                 leftOff += Draw2D.width;
             }
         } catch (Exception ignored) {
-            // Kept from the original client: parts of a rotated sprite that fall off the screen
-            // index outside the pixel buffer; they are simply not drawn.
+            // Kept from the original client: the first pixel outside the picture or the screen ends the
+            // drawing.
         }
     }
 
@@ -386,12 +507,12 @@ public class Image24 extends DoublyLinkedList.Node {
                 leftOff += Draw2D.width;
             }
         } catch (Exception ignored) {
-            // Kept from the original client: parts of a rotated sprite that fall off the screen
-            // index outside the pixel buffer; they are simply not drawn.
+            // Kept from the original client: the first pixel outside the picture or the screen ends the
+            // drawing.
         }
     }
 
-    public void drawMasked(Image8 mask, int y, int x) {
+    public void drawMasked(Image8 mask, int x, int y) {
         x += cropX;
         y += cropY;
         int dstOff = x + (y * Draw2D.width);

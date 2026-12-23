@@ -19,7 +19,7 @@ public class VarbitType {
             instances[j].read(buffer);
         }
         if (buffer.position != buffer.data.length) {
-            System.out.println("varbit load mismatch");
+            Log.warn("varbit load mismatch");
         }
     }
 
@@ -50,7 +50,7 @@ public class VarbitType {
             } else if (code == 3 || code == 4) {
                 in.read32();
             } else {
-                System.out.println("Error unrecognised varbit config code: " + code);
+                Log.warnOnce("Unknown varbit config code: " + code);
             }
         } while (true);
     }

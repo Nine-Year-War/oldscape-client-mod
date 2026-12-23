@@ -60,7 +60,7 @@ public class FloType {
                 this.chroma = chroma;
                 luminance = chroma;
             } else {
-                System.out.println("Error unrecognised flo config code: " + code);
+                Log.warnOnce("Unknown flo config code: " + code);
             }
         }
     }

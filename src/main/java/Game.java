@@ -11,9 +11,14 @@ import java.net.InetSocketAddress;
 import java.net.Socket;
 import java.net.URI;
 import java.net.URISyntaxException;
+import java.net.URLConnection;
 import java.net.UnknownHostException;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.List;
+import java.util.Locale;
+import java.util.StringJoiner;
 import java.util.zip.CRC32;
 
 public class Game extends GameShell {
@@ -95,18 +100,6 @@ public class Game extends GameShell {
         LocType.lowmem = false;
     }
 
-    public static void setCustomParams(int nodeID, int portOffset, boolean lowmem, boolean members, int storeid) {
-        Game.nodeID = nodeID;
-        Game.portOffset = portOffset;
-        if (lowmem) {
-            setLowmem();
-        } else {
-            setHighmem();
-        }
-        Game.members = members;
-        Signlink.storeid = storeid;
-    }
-
     public static void setDefaults() {
         nodeID = 0;
         portOffset = 0;
@@ -116,9 +109,8 @@ public class Game extends GameShell {
     }
 
     public static void main(String[] args) throws UnknownHostException {
+        Relaunch.ifNeeded(Game.class, args);
         System.setProperty("java.net.preferIPv6Addresses", "true");
-        System.out.println("RS2 user client - release #" + 317);
-
         if (args.length > 0) {
             if (args.length != 5) {
                 System.out.println("Usage: node-id, port-offset, [lowmem/highmem], [free/members], storeid");
@@ -151,7 +143,9 @@ public class Game extends GameShell {
             setDefaults();
         }
         
-        Signlink.startpriv();
+        Signlink.start();
+        Log.keepIn(Signlink.cacheFolder);
+        Thread.setDefaultUncaughtExceptionHandler((thread, e) -> Log.error("Thread " + thread.getName() + " failed", e));
 
         Game game = new Game();
         game.init(765, 503);
@@ -269,7 +263,6 @@ public class Game extends GameShell {
      */
     public String modalMessage;
     public int privateChatSetting;
-    public Buffer login = new Buffer(1024);
     public final AudioPlayer audio = new AudioPlayer();
     public boolean waveEnabled = true;
     public int[] flameGradient;
@@ -282,6 +275,48 @@ public class Game extends GameShell {
      */
     public int viewportInterfaceID = -1;
     public int cameraX;
+
+    /**
+     * Textures that {@link #updateTextures} scrolls: water and the like.
+     */
+    private static final int[] SCROLLING_TEXTURES = {17, 24, 34};
+    /**
+     * The frame of the game world being shown in HD mode, and the one being recorded.
+     */
+    private final HdScene[] hdScenes = {new HdScene(), new HdScene()};
+    /**
+     * Set while drawing between two ticks. The picture is all that may change then.
+     */
+    private boolean betweenTicks;
+    /**
+     * The camera in HD mode, which does not move in whole units.
+     */
+    private double exactCameraX;
+    private double exactCameraY;
+    private double exactCameraZ;
+    private double exactCameraPitch;
+    private double exactCameraYaw;
+    /**
+     * The camera as it was before the last tick, and the cycle of that tick, so that HD mode can show it
+     * on its way.
+     */
+    private int previousOrbitX;
+    private int previousOrbitZ;
+    private int previousOrbitPitch;
+    private int previousOrbitYaw;
+    private int previousPitchClamp;
+    private double previousZoom;
+    private int previousCameraX;
+    private int previousCameraY;
+    private int previousCameraZ;
+    private int previousCameraPitch;
+    private int previousCameraYaw;
+    private int previousCameraCycle = -1;
+    /**
+     * How far the camera is shaken from its place in HD mode, for each type of {@link #cameraModifierEnabled}.
+     */
+    private final int[] cameraShake = new int[5];
+    private final int[] previousCameraShake = new int[5];
     public int cameraY;
     public int cameraZ;
     public int cameraPitch;
@@ -341,6 +376,10 @@ public class Game extends GameShell {
     public int currentLevel;
     public boolean errorLoading = false;
     public int[][] tileLastOccupiedCycle = new int[104][104];
+    /**
+     * Goes up each time the entities are put in the scene; what {@link #tileLastOccupiedCycle} counts in.
+     */
+    private int occupiedCycle;
     public Image24 genderButtonImage0;
     public Image24 genderButtonImage1;
     public int hintPlayer;
@@ -420,7 +459,10 @@ public class Game extends GameShell {
     public int sceneBaseTileZ;
     public int scenePrevBaseTileX;
     public int scenePrevBaseTileZ;
-    public int loginAttempts;
+    /**
+     * The login that is going on, or null.
+     */
+    private LoginAttempt loginAttempt;
     public int chatHoveredInterfaceID;
     public int flameGradientCycle0;
     public int flameGradientCycle1;
@@ -619,7 +661,6 @@ public class Game extends GameShell {
     public long lastWaveStartTime;
     public String username = "";
     public String password = "";
-    public boolean errorHost = false;
     public int reportAbuseInterfaceID = -1;
     public DoublyLinkedList temporaryLocs = new DoublyLinkedList();
     public int[] areaChatbackOffsets;
@@ -627,6 +668,21 @@ public class Game extends GameShell {
     public int[] areaViewportOffsets;
     public byte[][] sceneMapLandData;
     public int orbitCameraPitch = 128;
+    /**
+     * The closest and furthest the camera zooms, in clicks of the mouse wheel. Each click changes the
+     * distance by a tenth, so these are 0.42 and 1.61 times the original distance. Being whole numbers,
+     * they leave a wheel able to come back to exactly 0.
+     */
+    static final int MIN_CAMERA_ZOOM = -9;
+    static final int MAX_CAMERA_ZOOM = 5;
+    /**
+     * Where the player has turned the zoom to; 0 is the original distance.
+     */
+    double cameraZoomTarget;
+    /**
+     * The zoom now, on its way to {@link #cameraZoomTarget}.
+     */
+    double cameraZoom;
     public int orbitCameraYaw;
     public int orbitCameraYawVelocity;
     public int orbitCameraPitchVelocity;
@@ -648,7 +704,6 @@ public class Game extends GameShell {
     public String socialInput = "";
     public int dragCycles;
     public int[][][] levelHeightmap;
-    public long serverSeed;
     public int titleLoginField;
     public long prevMousePressTime;
     public int selectedTab = 3;
@@ -728,9 +783,12 @@ public class Game extends GameShell {
         }
     }
 
+    /**
+     * The web address of the server.
+     */
     public URI getCodeBase() {
         try {
-            return new URI("http://" + server + ":" + (80 + portOffset));
+            return new URI("http", null, server.isEmpty() ? "localhost" : server, 80 + portOffset, null, null, null);
         } catch (URISyntaxException e) {
             throw new IllegalStateException("Invalid server address: " + server, e);
         }
@@ -797,20 +855,7 @@ public class Game extends GameShell {
 
                 songFading = true;
                 ondemand.request(2, song);
-
-                while (ondemand.remaining() > 0) {
-                    handleOnDemandRequests();
-
-                    try {
-                        Thread.sleep(100L);
-                    } catch (InterruptedException ignored) {
-                    }
-
-                    if (ondemand.failCount > 3) {
-                        System.out.println("ondemand");
-                        return;
-                    }
-                }
+                awaitOnDemandRequests(60, "music");
             }
 
             drawProgress(65, "Requesting animations");
@@ -823,25 +868,7 @@ public class Game extends GameShell {
                 }
             }
 
-            while (ondemand.remaining() > 0) {
-                int done = total - ondemand.remaining();
-
-                if (done > 0) {
-                    drawProgress(65, "Loading animations - " + done * 100 / total + "%");
-                }
-
-                handleOnDemandRequests();
-
-                try {
-                    Thread.sleep(100L);
-                } catch (InterruptedException ignored) {
-                }
-
-                if (ondemand.failCount > 3) {
-                    System.out.println("ondemand");
-                    return;
-                }
-            }
+            awaitOnDemandRequests(65, "animations");
 
             drawProgress(70, "Requesting models");
 
@@ -853,22 +880,7 @@ public class Game extends GameShell {
                 }
             }
 
-            total = ondemand.remaining();
-
-            while (ondemand.remaining() > 0) {
-                int done = total - ondemand.remaining();
-
-                if (done > 0) {
-                    drawProgress(70, "Loading models - " + done * 100 / total + "%");
-                }
-
-                handleOnDemandRequests();
-
-                try {
-                    Thread.sleep(100L);
-                } catch (InterruptedException ignored) {
-                }
-            }
+            awaitOnDemandRequests(70, "models");
 
             if (filestores[0] != null) {
                 drawProgress(75, "Requesting maps");
@@ -886,22 +898,7 @@ public class Game extends GameShell {
                 ondemand.request(3, ondemand.getMapFile(0, 48, 148));
                 ondemand.request(3, ondemand.getMapFile(1, 48, 148));
 
-                total = ondemand.remaining();
-
-                while (ondemand.remaining() > 0) {
-                    int done = total - ondemand.remaining();
-
-                    if (done > 0) {
-                        drawProgress(75, "Loading maps - " + done * 100 / total + "%");
-                    }
-
-                    handleOnDemandRequests();
-
-                    try {
-                        Thread.sleep(100L);
-                    } catch (InterruptedException ignored) {
-                    }
-                }
+                awaitOnDemandRequests(75, "maps");
             }
 
             total = ondemand.getFileCount(0);
@@ -1117,7 +1114,6 @@ public class Game extends GameShell {
             Scene.init(512, 334);
             Censor.unpack(archiveWordenc);
 
-            mouseRecorder = new MouseRecorder(this);
             startThread(mouseRecorder = new MouseRecorder(this), "mouse-recorder", 10);
 
             LocEntity.game = this;
@@ -1125,28 +1121,75 @@ public class Game extends GameShell {
             NPCType.game = this;
             return;
         } catch (Exception exception) {
+            if (state < 0) {
+                return; // the window was closed
+            }
             Signlink.reporterror("Loading failed at " + lastProgressPercent + "% (" + lastProgressMessage + ")", exception);
         }
         errorLoading = true;
     }
 
+    /**
+     * Waits until the update thread has brought everything that was requested. If it cannot reach the
+     * server, it goes on trying, and so does this.
+     */
+    private void awaitOnDemandRequests(int progress, String what) throws IOException {
+        int total = ondemand.remaining();
+
+        while (ondemand.remaining() > 0) {
+            int done = total - ondemand.remaining();
+
+            if (ondemand.failCount > 0) {
+                drawProgress(progress, "Connection error - Retrying");
+            } else if (done > 0) {
+                drawProgress(progress, "Loading " + what + " - " + done * 100 / total + "%");
+            }
+
+            handleOnDemandRequests();
+            pause(100L);
+        }
+    }
+
     @Override
     public void update() throws IOException {
-        if (errorStarted || errorLoading || errorHost) {
+        if (errorStarted || errorLoading) {
             return;
         }
         loopCycle++;
-        if (!ingame) {
+        if (loginAttempt != null) {
+            updateLogin();
+        } else if (!ingame) {
             updateTitle();
         } else {
-            updateGame();
+            play(this::updateGame);
         }
         handleOnDemandRequests();
+    }
+
+    /**
+     * Runs a part of the game. If it fails, the player is logged out but can go on using the client.
+     */
+    private void play(Runnable part) {
+        try {
+            part.run();
+        } catch (RuntimeException e) {
+            Log.error("The game failed; logging out", e);
+            // It may have been in the middle of drawing something.
+            Draw3D.init3D(512, 334);
+            Draw3D.jagged = true;
+            Draw3D.alpha = 0;
+            Scene.takingInput = false;
+            logout();
+            titleScreenState = 2;
+            loginMessage0 = "The game has stopped because of an error.";
+            loginMessage1 = "You can log in again.";
+        }
     }
 
     @Override
     public void unload() {
         Signlink.reporterror = false;
+        cancelLogin();
         if (connection != null) {
             connection.close(); // handles its own IOExceptions
         }
@@ -1163,7 +1206,6 @@ public class Game extends GameShell {
         }
         chatBuffer = null;
         out = null;
-        login = null;
         in = null;
         sceneMapIndex = null;
         sceneMapLandData = null;
@@ -1275,22 +1317,25 @@ public class Game extends GameShell {
         Scene.unload();
         Model.unload();
         SeqTransform.unload();
-        System.gc();
     }
 
     @Override
     public void draw() throws IOException {
-        if (errorStarted || errorLoading || errorHost) {
+        if (errorStarted || errorLoading) {
             drawError();
             return;
         }
 
         drawCycle++;
 
+        if ((loginAttempt != null) && loginAttempt.reconnect) {
+            return; // "Connection lost" stays on screen
+        }
+
         if (!ingame) {
-            drawTitleScreen(false);
+            drawTitleScreen(loginAttempt != null);
         } else {
-            drawGame();
+            play(this::drawGame);
         }
 
         dragCycles = 0;
@@ -1355,7 +1400,6 @@ public class Game extends GameShell {
 
     public void loadArchiveChecksums() throws IOException {
         int wait = 5;
-        int retries = 0;
 
         archiveChecksum[8] = 0;
 
@@ -1401,20 +1445,9 @@ public class Game extends GameShell {
             }
 
             if (archiveChecksum[8] == 0) {
-                retries++;
-
                 for (int remaining = wait; remaining > 0; remaining--) {
-                    if (retries >= 10) {
-                        drawProgress(10, "Game updated - please reload page");
-                        remaining = 10;
-                    } else {
-                        drawProgress(10, s + " - Will retry in " + remaining + " secs.");
-                    }
-
-                    try {
-                        Thread.sleep(1000L);
-                    } catch (InterruptedException ignored) {
-                    }
+                    drawProgress(10, s + " - Will retry in " + remaining + " secs.");
+                    pause(1000L);
                 }
 
                 wait *= 2;
@@ -1610,7 +1643,13 @@ public class Game extends GameShell {
         Draw2D.drawLineX(0, 77, 479, 0);
     }
 
-    static String server = "";
+    private static final int DOWNLOAD_TIMEOUT_MS = 10_000;
+
+    /**
+     * The name or address of the server, from the start option {@code -Dclient.server}. Empty means this
+     * computer.
+     */
+    static String server = System.getProperty("client.server", "").strip();
 
     /**
      * How long to wait for a server to accept a connection. Without it, connecting to an
@@ -1627,14 +1666,18 @@ public class Game extends GameShell {
     public static final int MAX_CACHE_FILE_SIZE = 2_000_000;
 
     public Socket openSocket(int port) throws IOException {
-        Socket socket = new Socket();
-        try {
-            socket.connect(new InetSocketAddress(InetAddress.getByName(server), port), CONNECT_TIMEOUT_MS);
-        } catch (IOException e) {
-            socket.close();
-            throw e;
+        IOException failure = null;
+        for (InetAddress address : InetAddress.getAllByName(server)) {
+            Socket socket = new Socket();
+            try {
+                socket.connect(new InetSocketAddress(address, port), CONNECT_TIMEOUT_MS);
+                return socket;
+            } catch (IOException e) {
+                socket.close();
+                failure = e;
+            }
         }
-        return socket;
+        throw failure;
     }
 
     public void handleMouseInput() {
@@ -1834,7 +1877,6 @@ public class Game extends GameShell {
             }
         }
 
-        System.gc();
         Draw3D.initPool(20);
         ondemand.clearPrefetches();
 
@@ -1855,11 +1897,11 @@ public class Game extends GameShell {
                 if ((mapX == minMapX) || (mapX == maxMapX) || (mapZ == minMapZ) || (mapZ == maxMapZ)) {
                     int mapFile = ondemand.getMapFile(0, mapX, mapZ);
                     if (mapFile != -1) {
-                        ondemand.prefetch(mapFile, 3);
+                        ondemand.prefetchSoon(3, mapFile);
                     }
                     int locFile = ondemand.getMapFile(1, mapX, mapZ);
                     if (locFile != -1) {
-                        ondemand.prefetch(locFile, 3);
+                        ondemand.prefetchSoon(3, locFile);
                     }
                 }
             }
@@ -2075,7 +2117,7 @@ public class Game extends GameShell {
             return;
         }
 
-        int topCost = -99999999;
+        long topCost = Long.MIN_VALUE;
 
         ObjEntity topObj = null;
         ObjEntity bottomObj = null;
@@ -2084,10 +2126,10 @@ public class Game extends GameShell {
         for (ObjEntity obj = (ObjEntity) list.peekFront(); obj != null; obj = (ObjEntity) list.prev()) {
             ObjType type = ObjType.get(obj.id);
 
-            int cost = type.cost;
+            long cost = type.cost;
 
             if (type.stackable) {
-                cost *= obj.count + 1;
+                cost *= obj.count + 1L;
             }
 
             if (cost > topCost) {
@@ -2128,17 +2170,23 @@ public class Game extends GameShell {
             }
 
             if ((npc.size == 1) && ((npc.x & 0x7f) == 64) && ((npc.z & 0x7f) == 64)) {
-                if (tileLastOccupiedCycle[x][z] == sceneCycle) {
+                if (tileLastOccupiedCycle[x][z] == occupiedCycle) {
                     continue;
                 }
-                tileLastOccupiedCycle[x][z] = sceneCycle;
+                tileLastOccupiedCycle[x][z] = occupiedCycle;
             }
 
             if (!npc.type.interactable) {
                 bitset += 0x80000000;
             }
 
-            scene.addTemporary(npc, currentLevel, npc.x, npc.z, getHeightmapY(currentLevel, npc.x, npc.z), npc.yaw, bitset, npc.needsForwardDrawPadding, ((npc.size - 1) * 64) + 60);
+            int padding = ((npc.size - 1) * 64) + 60;
+
+            if (isHd()) {
+                addMoving(npc, bitset, padding);
+            } else {
+                scene.addTemporary(npc, currentLevel, npc.x, npc.z, getHeightmapY(currentLevel, npc.x, npc.z), npc.yaw, bitset, npc.needsForwardDrawPadding, padding);
+            }
         }
     }
 
@@ -2300,7 +2348,14 @@ public class Game extends GameShell {
         addMenuOption(option, action, 0, 0, 0);
     }
 
+    /**
+     * Adds a line to the menu, unless it is full. Many items in one place can do that.
+     */
     public void addMenuOption(String option, int action, int a, int b, int c) {
+        if (menuSize == menuOption.length) {
+            return;
+        }
+
         menuOption[menuSize] = option;
         menuAction[menuSize] = action;
         menuParamA[menuSize] = a;
@@ -2651,7 +2706,7 @@ public class Game extends GameShell {
             projectFromGround(entity, entity.height + 15);
 
             if (projectX > -1) {
-                int w = (entity.health * 30) / entity.totalHealth;
+                int w = (entity.totalHealth == 0) ? 0 : ((entity.health * 30) / entity.totalHealth);
 
                 if (w > 30) {
                     w = 30;
@@ -3122,6 +3177,28 @@ public class Game extends GameShell {
         }
     }
 
+    /**
+     * {@link #getHeightmapY} without rounding.
+     */
+    double getExactHeight(int level, double sceneX, double sceneZ) {
+        int tileX = (int) Math.floor(sceneX / 128);
+        int tileZ = (int) Math.floor(sceneZ / 128);
+
+        if ((tileX < 0) || (tileZ < 0) || (tileX > 103) || (tileZ > 103)) {
+            return 0;
+        }
+
+        if ((level < 3) && ((levelTileFlags[1][tileX][tileZ] & 2) == 2)) {
+            level++;
+        }
+
+        int[][] heights = levelHeightmap[level];
+        double east = (sceneX / 128) - tileX;
+        double north = (sceneZ / 128) - tileZ;
+        double south = Between.value(heights[tileX][tileZ], heights[tileX + 1][tileZ], east);
+        return Between.value(south, Between.value(heights[tileX][tileZ + 1], heights[tileX + 1][tileZ + 1], east), north);
+    }
+
     public int getHeightmapY(int level, int sceneX, int sceneZ) {
         int tileX = sceneX >> 7;
         int tileZ = sceneZ >> 7;
@@ -3144,6 +3221,7 @@ public class Game extends GameShell {
     }
 
     public void logout() {
+        cancelLogin();
         if (connection != null) {
             connection.close(); // handles its own IOExceptions
         }
@@ -3158,7 +3236,6 @@ public class Game extends GameShell {
         for (int i = 0; i < 4; i++) {
             levelCollisionMap[i].reset();
         }
-        System.gc();
         stopMidi();
         nextSong = -1;
         song = -1;
@@ -3207,19 +3284,18 @@ public class Game extends GameShell {
             }
 
             int teleport = in.readN(1);
-            npc.type = NPCType.get(in.readN(12));
+            int typeID = in.readN(12);
 
             if (in.readN(1) == 1) {
                 entityUpdateIDs[entityUpdateCount++] = id;
             }
 
-            npc.size = npc.type.size;
-            npc.turnSpeed = npc.type.turnSpeed;
-            npc.seqWalkID = npc.type.seqWalkID;
-            npc.seqTurnAroundID = npc.type.seqTurnAroundID;
-            npc.seqTurnLeftID = npc.type.seqTurnLeftID;
-            npc.seqTurnRightID = npc.type.seqTurnRightID;
-            npc.seqStandID = npc.type.seqStandID;
+            if (isKnown("NPC", typeID, NPCType.count)) {
+                setType(npc, NPCType.get(typeID));
+            } else {
+                npc.type = null; // there, but not visible
+            }
+
             npc.move(localPlayer.pathTileX[0] + x, localPlayer.pathTileZ[0] + z, teleport == 1);
         }
     }
@@ -3268,15 +3344,32 @@ public class Game extends GameShell {
             }
 
             if (((player.x & 0x7f) == 64) && ((player.z & 0x7f) == 64)) {
-                if (tileLastOccupiedCycle[stx][stz] == sceneCycle) {
+                if (tileLastOccupiedCycle[stx][stz] == occupiedCycle) {
                     continue;
                 }
-                tileLastOccupiedCycle[stx][stz] = sceneCycle;
+                tileLastOccupiedCycle[stx][stz] = occupiedCycle;
             }
 
             player.y = getHeightmapY(currentLevel, player.x, player.z);
-            scene.addTemporary(player, currentLevel, player.x, player.z, player.y, player.yaw, index, player.needsForwardDrawPadding, 60);
+
+            if (isHd()) {
+                addMoving(player, index, 60);
+            } else {
+                scene.addTemporary(player, currentLevel, player.x, player.z, player.y, player.yaw, index, player.needsForwardDrawPadding, 60);
+            }
         }
+    }
+
+    /**
+     * Puts a player or NPC in the scene for HD mode, on its way from the last tick to this one.
+     */
+    private void addMoving(PathingEntity entity, int bitset, int padding) {
+        double x = entity.drawX(tickFraction);
+        double z = entity.drawZ(tickFraction);
+        // Not the exact height rounded, but the whole one that LD mode uses, so that the mouse finds the
+        // same things.
+        int wholeY = getHeightmapY(currentLevel, (int) Math.round(x), (int) Math.round(z));
+        scene.addMoving(entity, currentLevel, x, z, getExactHeight(currentLevel, x, z), wholeY, entity.drawYaw(tickFraction), bitset, entity.needsForwardDrawPadding, padding);
     }
 
     /**
@@ -3449,14 +3542,14 @@ public class Game extends GameShell {
         player.forceMoveStartSceneTileZ = in.readU8S();
         player.forceMoveEndSceneTileX = in.readU8S();
         player.forceMoveEndSceneTileZ = in.readU8S();
-        player.forceMoveEndCycle = in.readU16LEA() + loopCycle;
-        player.forceMoveStartCycle = in.readU16A() + loopCycle;
+        player.forceMoveStartCycle = in.readU16LEA() + loopCycle;
+        player.forceMoveEndCycle = in.readU16A() + loopCycle;
         player.forceMoveFaceDirection = in.readU8S();
         player.resetPath();
     }
 
     private void readPlayerGraphic(PlayerEntity player) {
-        player.spotanimID = in.readU16LE();
+        player.spotanimID = toSpotanimID(in.readU16LE());
         player.spotanimOffset = in.readU16();
         player.spotanimLastCycle = loopCycle + in.readU16();
         player.spotanimFrame = 0;
@@ -3465,19 +3558,10 @@ public class Game extends GameShell {
         if (player.spotanimLastCycle > loopCycle) {
             player.spotanimFrame = -1;
         }
-
-        if (player.spotanimID == 65535) {
-            player.spotanimID = -1;
-        }
     }
 
     private void readPlayerAnimation(PlayerEntity player) {
-        int seqID = in.readU16LE();
-
-        if (seqID == 65535) {
-            seqID = -1;
-        }
-
+        int seqID = toSeqID(in.readU16LE());
         int delay = in.readU8C();
 
         if ((seqID == player.primarySeqID) && (seqID != -1)) {
@@ -3506,7 +3590,7 @@ public class Game extends GameShell {
     private void readPlayerChatForced(PlayerEntity player) {
         player.chat = in.readString();
 
-        if (player.chat.charAt(0) == '~') {
+        if (player.chat.startsWith("~")) {
             player.chat = player.chat.substring(1);
             addMessage(2, player.name, player.chat);
         } else if (player == localPlayer) {
@@ -3569,11 +3653,7 @@ public class Game extends GameShell {
     }
 
     private void readPlayerTargetEntity(PlayerEntity player) {
-        player.targetID = in.readU16LE();
-
-        if (player.targetID == 65535) {
-            player.targetID = -1;
-        }
+        player.targetID = toTargetID(in.readU16LE());
     }
 
     private void readPlayerAppearance(int playerID, PlayerEntity player) {
@@ -3588,10 +3668,19 @@ public class Game extends GameShell {
         player.targetTileZ = in.readU16LE();
     }
 
+    /**
+     * Shows a hit, unless there is no picture for it.
+     */
+    private void hit(PathingEntity entity, int type, int damage) {
+        if (isKnown("type of hit", type, imageHitmarks.length) && (imageHitmarks[type] != null)) {
+            entity.hit(type, damage);
+        }
+    }
+
     private void readPlayerDamage0(PlayerEntity player) {
         int damage = in.readU8();
         int type = in.readU8A();
-        player.hit(type, damage);
+        hit(player, type, damage);
         player.combatCycle = loopCycle + 300;
         player.health = in.readU8C();
         player.totalHealth = in.readU8();
@@ -3600,7 +3689,7 @@ public class Game extends GameShell {
     private void readPlayerDamage1(PlayerEntity player) {
         int damage = in.readU8();
         int type = in.readU8S();
-        player.hit(type, damage);
+        hit(player, type, damage);
         player.combatCycle = loopCycle + 300;
         player.health = in.readU8();
         player.totalHealth = in.readU8C();
@@ -3756,16 +3845,8 @@ public class Game extends GameShell {
         imageTitlebox = new Image8(archiveTitle, "titlebox", 0);
         imageTitlebutton = new Image8(archiveTitle, "titlebutton", 0);
         imageRunes = new Image8[12];
-        int icon = 0;
-
-        if (icon == 0) {
-            for (int i = 0; i < 12; i++) {
-                imageRunes[i] = new Image8(archiveTitle, "runes", i);
-            }
-        } else {
-            for (int i = 0; i < 12; i++) {
-                imageRunes[i] = new Image8(archiveTitle, "runes", 12 + (i & 3));
-            }
+        for (int i = 0; i < 12; i++) {
+            imageRunes[i] = new Image8(archiveTitle, "runes", i);
         }
 
         imageFlamesLeft = new Image24(128, 265);
@@ -3839,7 +3920,7 @@ public class Game extends GameShell {
             areaViewport.bind();
             fontPlain12.drawStringCenter("Loading - please wait.", 257, 151, 0);
             fontPlain12.drawStringCenter("Loading - please wait.", 256, 150, 0xffffff);
-            blit(areaViewport, 4, 4);
+            blitViewport();
             present(); // the scene build below blocks
             sceneState = 1;
             sceneLoadStartTime = System.currentTimeMillis();
@@ -3849,7 +3930,7 @@ public class Game extends GameShell {
             int state = checkScene();
 
             if ((state != 0) && ((System.currentTimeMillis() - sceneLoadStartTime) > 360000L)) {
-                Signlink.reporterror(username + " glcfb " + serverSeed + "," + state + "," + lowmem + "," + filestores[0] + "," + ondemand.remaining() + "," + currentLevel + "," + sceneCenterZoneX + "," + sceneCenterZoneZ);
+                Signlink.reporterror("The scene does not load: " + state + "," + lowmem + "," + filestores[0] + "," + ondemand.remaining() + "," + currentLevel + "," + sceneCenterZoneX + "," + sceneCenterZoneZ);
                 sceneLoadStartTime = System.currentTimeMillis();
             }
         }
@@ -3911,6 +3992,8 @@ public class Game extends GameShell {
         for (ProjectileEntity proj = (ProjectileEntity) projectiles.peekFront(); proj != null; proj = (ProjectileEntity) projectiles.prev()) {
             if ((proj.level != currentLevel) || (loopCycle > proj.lastCycle)) {
                 proj.unlink();
+            } else if ((loopCycle >= proj.startCycle) && betweenTicks) {
+                addMoving(proj);
             } else if (loopCycle >= proj.startCycle) {
                 if (proj.target > 0) {
                     NPCEntity npc = npcs[proj.target - 1];
@@ -3931,9 +4014,19 @@ public class Game extends GameShell {
                     }
                 }
                 proj.update(delta);
-                scene.addTemporary(proj, currentLevel, (int) proj.x, (int) proj.z, (int) proj.y, proj.yaw, -1, false, 60);
+
+                if (isHd()) {
+                    addMoving(proj);
+                } else {
+                    scene.addTemporary(proj, currentLevel, (int) proj.x, (int) proj.z, (int) proj.y, proj.yaw, -1, false, 60);
+                }
             }
         }
+    }
+
+    private void addMoving(ProjectileEntity proj) {
+        double y = proj.drawY(tickFraction);
+        scene.addMoving(proj, currentLevel, proj.drawX(tickFraction), proj.drawZ(tickFraction), y, (int) y, proj.yaw, -1, false, 60);
     }
 
     public void loadTitleBackground() throws IOException {
@@ -4005,8 +4098,6 @@ public class Game extends GameShell {
         image = new Image24(archiveTitle, "logo", 0);
         imageTitle2.bind();
         image.draw(382 - (image.width / 2) - 128, 18);
-
-        System.gc();
     }
 
     public void handleOnDemandRequests() throws IOException {
@@ -4144,6 +4235,10 @@ public class Game extends GameShell {
     public void resetInterfaceAnimation(int interfaceID) {
         IfType iface = IfType.instances[interfaceID];
 
+        if (iface.childID == null) {
+            return; // a single button or text, say
+        }
+
         for (int i = 0; i < iface.childID.length; i++) {
             if (iface.childID[i] == -1) {
                 break;
@@ -4200,6 +4295,7 @@ public class Game extends GameShell {
 
         if (idleNetCycles > 750) {
             tryReconnect();
+            return;
         }
 
         updatePlayers();
@@ -4265,6 +4361,21 @@ public class Game extends GameShell {
     }
 
     private void updateCamera() {
+        previousOrbitX = orbitCameraX;
+        previousOrbitZ = orbitCameraZ;
+        previousOrbitPitch = orbitCameraPitch;
+        previousOrbitYaw = orbitCameraYaw;
+        previousPitchClamp = cameraPitchClamp;
+        previousZoom = cameraZoom;
+        previousCameraX = cameraX;
+        previousCameraY = cameraY;
+        previousCameraZ = cameraZ;
+        previousCameraPitch = cameraPitch;
+        previousCameraYaw = cameraYaw;
+        previousCameraCycle = loopCycle;
+
+        updateZoom();
+
         if (sceneState == 2) {
             updateOrbitCamera();
         }
@@ -4276,6 +4387,36 @@ public class Game extends GameShell {
         for (int type = 0; type < 5; type++) {
             cameraModifierCycle[type]++;
         }
+    }
+
+    /**
+     * Turning the mouse wheel over the 3D view moves the camera closer or further away. It glides
+     * there instead of jumping.
+     */
+    void updateZoom() {
+        boolean overScene = (super.mouseX > 4) && (super.mouseY > 4) && (super.mouseX < 516) && (super.mouseY < 338);
+
+        if (overScene && (viewportInterfaceID == -1) && !menuVisible && !cutscene) {
+            cameraZoomTarget = Math.clamp(cameraZoomTarget + super.mouseWheel, MIN_CAMERA_ZOOM, MAX_CAMERA_ZOOM);
+        }
+
+        cameraZoom += (cameraZoomTarget - cameraZoom) / 4;
+
+        if (Math.abs(cameraZoomTarget - cameraZoom) < 0.01) {
+            cameraZoom = cameraZoomTarget;
+        }
+    }
+
+    /**
+     * How far the camera is from the player: the original distance, which grows as the camera looks
+     * down more steeply, times the zoom.
+     */
+    static int cameraDistance(int pitch, double zoom) {
+        return (int) Math.round(exactCameraDistance(pitch, zoom));
+    }
+
+    private static double exactCameraDistance(double pitch, double zoom) {
+        return (600 + (pitch * 3)) * Math.pow(1.1, zoom);
     }
 
     private void updateNetwork() {
@@ -4770,15 +4911,13 @@ public class Game extends GameShell {
             if (data == null) {
                 for (int remaining = wait; remaining > 0; remaining--) {
                     if (checksumErrors >= 3) {
-                        drawProgress(progress, "Game updated - please reload page");
+                        // It is not the file from the list that was read when loading began.
+                        drawProgress(progress, "Game updated - please restart the client");
                         remaining = 10;
                     } else {
                         drawProgress(progress, error + " - Retrying in " + remaining);
                     }
-                    try {
-                        Thread.sleep(1000L);
-                    } catch (InterruptedException ignored) {
-                    }
+                    pause(1000L);
                 }
                 wait *= 2;
                 if (wait > 60) {
@@ -4790,7 +4929,14 @@ public class Game extends GameShell {
         return new FileArchive(data);
     }
 
+    /**
+     * Logs in again after the connection was lost. Until that has ended, the game stays on screen as it
+     * was, and {@link #ingame} is false.
+     */
     public void tryReconnect() {
+        if (loginAttempt != null) {
+            return;
+        }
         if (idleTimeout > 0) {
             logout();
             return;
@@ -4800,21 +4946,11 @@ public class Game extends GameShell {
         fontPlain12.drawStringCenter("Connection lost", 256, 143, 0xffffff);
         fontPlain12.drawStringCenter("Please wait - attempting to reestablish", 257, 159, 0);
         fontPlain12.drawStringCenter("Please wait - attempting to reestablish", 256, 158, 0xffffff);
-        blit(areaViewport, 4, 4);
-        present(); // login() below blocks on the network
+        blitViewport();
         minimapState = 0;
         flagSceneTileX = 0;
         ingame = false;
-        loginAttempts = 0;
         login(username, password, true);
-
-        if (!ingame) {
-            logout();
-        }
-
-        // The original client closes its JAGGRAB socket here. This used to close the game
-        // connection instead, killing the session that login() had just re-established.
-        closeJaggrabSocket();
     }
 
     public void useMenuOption(int optionID) {
@@ -5913,24 +6049,23 @@ public class Game extends GameShell {
     }
 
     public void debug() {
-        System.out.println("============");
-        System.out.println("flame-cycle:" + flameCycle);
+        StringJoiner text = new StringJoiner("\n");
+        text.add("flame-cycle:" + flameCycle);
         if (ondemand != null) {
-            System.out.println("Od-cycle:" + ondemand.cycle);
-            System.out.println("Od-remaining:" + ondemand.remaining());
+            text.add("Od-cycle:" + ondemand.cycle);
+            text.add("Od-remaining:" + ondemand.remaining());
             for (OnDemandRequest request : ondemand.requests) {
-                System.out.println(request);
+                text.add(request.toString());
             }
         }
-        System.out.println("loop-cycle:" + loopCycle);
-        System.out.println("draw-cycle:" + drawCycle);
-        System.out.println("ptype:" + packetType);
-        System.out.println("psize:" + packetSize);
-        System.out.println("scene-state:" + sceneState);
-        System.out.println("draw-state:" + checkScene());
-        if (connection != null) {
-            connection.debug();
-        }
+        text.add("loop-cycle:" + loopCycle);
+        text.add("draw-cycle:" + drawCycle);
+        text.add("ptype:" + packetType);
+        text.add("psize:" + packetSize);
+        text.add("scene-state:" + sceneState);
+        text.add("draw-state:" + checkScene());
+        text.add("connection:" + connection);
+        Log.info(text.toString());
         super.debug = true;
     }
 
@@ -5994,6 +6129,27 @@ public class Game extends GameShell {
         } while (true);
     }
 
+    private void handleHdCommand(boolean hd) {
+        if (hd == isHd()) {
+            addMessage(0, "", hd ? "HD mode is already on. Type ::ld to turn it off." : "HD mode is already off. Type ::hd to turn it on.");
+        } else if (hd) {
+            addMessage(0, "", "Starting HD mode...");
+        }
+        setHd(hd);
+    }
+
+    @Override
+    public void hdChanged(Throwable problem) {
+        if (!ingame) {
+            return;
+        }
+        if (problem != null) {
+            addMessage(0, "", "HD mode does not work on this computer, so it is off.");
+        } else {
+            addMessage(0, "", isHd() ? "HD mode is on. Type ::ld to turn it off." : "HD mode is off. Type ::hd to turn it on.");
+        }
+    }
+
     private void handleInputChatKey(int key) {
         // https://www.asciitable.com/
         // 32 to 122 is all numbers and symbols excluding: {}|~
@@ -6041,12 +6197,16 @@ public class Game extends GameShell {
                 }
             }
 
-            if (chatTyped.startsWith("::")) {
+            String command = chatTyped.trim();
+            if (command.equalsIgnoreCase("::hd") || command.equalsIgnoreCase("::ld")) {
+                // How the game is drawn is up to this client, so the server is not told.
+                handleHdCommand(command.equalsIgnoreCase("::hd"));
+            } else if (chatTyped.startsWith("::")) {
                 out.writeOp(103);
                 out.write8(chatTyped.length() - 1);
                 out.writeString(chatTyped.substring(2));
             } else {
-                String s = chatTyped.toLowerCase();
+                String s = chatTyped.toLowerCase(Locale.ROOT);
 
                 int color = 0;
                 if (s.startsWith("yellow:")) {
@@ -6087,7 +6247,7 @@ public class Game extends GameShell {
                     chatTyped = chatTyped.substring(6);
                 }
 
-                s = chatTyped.toLowerCase();
+                s = chatTyped.toLowerCase(Locale.ROOT);
                 int style = 0;
 
                 if (s.startsWith("wave:")) {
@@ -6182,14 +6342,9 @@ public class Game extends GameShell {
         }
         if ((key == 13) || (key == KeyEvent.VK_ENTER)) {
             if (chatbackInput.length() > 0) {
-                int i1 = 0;
-                try {
-                    i1 = Integer.parseInt(chatbackInput);
-                } catch (NumberFormatException ignored) {
-                    // Not a number (or too big): send 0, as the client always has.
-                }
+                // Ten digits can be more than fits: that means as many as possible.
                 out.writeOp(208);
-                out.write32(i1);
+                out.write32((int) Math.min(Long.parseLong(chatbackInput), Integer.MAX_VALUE));
             }
             chatbackInputType = 0;
             redrawChatback = true;
@@ -6984,306 +7139,170 @@ public class Game extends GameShell {
         return (finalRB + finalG) >> 8;
     }
 
+    /**
+     * Starts to log in. The rest happens in {@link #updateLogin()}, while the game loop goes on.
+     *
+     * @param reconnect to go on with the game that lost its connection.
+     */
     public void login(String username, String password, boolean reconnect) {
-        try {
-            if (!reconnect) {
-                loginMessage0 = "";
-                loginMessage1 = "Connecting to server...";
-                drawTitleScreen(true);
-            }
-
-            connection = new Connection(this, openSocket(43594 + portOffset));
-
-            long name37 = StringUtil.toBase37(username);
-            int namePart = (int) ((name37 >> 16) & 31L);
-
-            out.position = 0;
-            out.write8(14);
-            out.write8(namePart);
-
-            connection.write(out.data, 0, 2);
-
-            for (int j = 0; j < 8; j++) {
-                connection.read();
-            }
-
-            int response = connection.read();
-            int lastResponse = response;
-
-            if (response == 0) {
-                connection.read(in.data, 0, 8);
-                in.position = 0;
-                serverSeed = in.read64();
-
-                // apache math tries to fill the remaining 1008 bytes up with random junk if we don't give it 256 ints.
-                int[] seed = new int[1 << 8];
-
-                seed[0] = (int) (Math.random() * 99999999D);
-                seed[1] = (int) (Math.random() * 99999999D);
-                seed[2] = (int) (serverSeed >> 32);
-                seed[3] = (int) serverSeed;
-
-                out.position = 0;
-                out.write8(10);
-                out.write32(seed[0]);
-                out.write32(seed[1]);
-                out.write32(seed[2]);
-                out.write32(seed[3]);
-                out.write32(Signlink.uid);
-                out.writeString(username);
-                out.writeString(password);
-                out.encrypt(RSA_EXPONENT, RSA_MODULUS);
-
-                login.position = 0;
-                login.write8(reconnect ? 18 : 16);
-                login.write8(out.position + 36 + 1 + 1 + 2);
-                login.write8(255);
-                login.write16(317);
-                login.write8(lowmem ? 1 : 0);
-
-                for (int archive = 0; archive < 9; archive++) {
-                    login.write32(archiveChecksum[archive]);
-                }
-
-                login.write(out.data, 0, out.position);
-
-                out.random = new IsaacRandom(seed);
-                for (int i = 0; i < 4; i++) {
-                    seed[i] += 50;
-                }
-                randomIn = new IsaacRandom(seed);
-
-                connection.write(login.data, 0, login.position);
-                response = connection.read();
-            }
-
-            switch (response) {
-                case 1 -> {
-                    try {
-                        Thread.sleep(2000L);
-                    } catch (InterruptedException ignored) {
-                    }
-                    login(username, password, reconnect);
-                    return;
-                }
-                case 2 -> {
-                    rights = connection.read();
-                    flagged = connection.read() == 1;
-                    prevMousePressTime = 0L;
-                    lastWriteDuplicates = 0;
-                    mouseRecorder.length = 0;
-                    super.focused = true;
-                    _focused = true;
-                    ingame = true;
-                    out.position = 0;
-                    in.position = 0;
-                    packetType = -1;
-                    lastPacketType0 = -1;
-                    lastPacketType1 = -1;
-                    lastPacketType2 = -1;
-                    packetSize = 0;
-                    idleNetCycles = 0;
-                    systemUpdateTimer = 0;
-                    idleTimeout = 0;
-                    hintType = 0;
-                    menuSize = 0;
-                    menuVisible = false;
-                    super.idleCycles = 0;
-                    Arrays.fill(messageText, null);
-                    objSelected = 0;
-                    spellSelected = 0;
-                    sceneState = 0;
-                    waveCount = 0;
-                    cameraAnticheatOffsetX = (int) (Math.random() * 100D) - 50;
-                    cameraAnticheatOffsetZ = (int) (Math.random() * 110D) - 55;
-                    cameraAnticheatAngle = (int) (Math.random() * 80D) - 40;
-                    minimapAnticheatAngle = (int) (Math.random() * 120D) - 60;
-                    minimapZoom = (int) (Math.random() * 30D) - 20;
-                    orbitCameraYaw = ((int) (Math.random() * 20D) - 10) & 0x7ff;
-                    minimapState = 0;
-                    minimapLevel = -1;
-                    flagSceneTileX = 0;
-                    flagSceneTileZ = 0;
-                    playerCount = 0;
-                    npcCount = 0;
-                    for (int i = 0; i < MAX_PLAYER_COUNT; i++) {
-                        players[i] = null;
-                        playerAppearanceBuffer[i] = null;
-                    }
-                    for (int i = 0; i < 16384; i++) {
-                        npcs[i] = null;
-                    }
-                    localPlayer = players[LOCAL_PLAYER_INDEX] = new PlayerEntity();
-                    projectiles.clear();
-                    spotanims.clear();
-                    for (int level = 0; level < 4; level++) {
-                        for (int x = 0; x < 104; x++) {
-                            for (int z = 0; z < 104; z++) {
-                                levelObjStacks[level][x][z] = null;
-                            }
-                        }
-                    }
-                    temporaryLocs = new DoublyLinkedList();
-                    friendlistStatus = 0;
-                    friendCount = 0;
-                    stickyChatInterfaceID = -1;
-                    chatInterfaceID = -1;
-                    viewportInterfaceID = -1;
-                    sidebarInterfaceID = -1;
-                    viewportOverlayInterfaceID = -1;
-                    pressedContinueOption = false;
-                    selectedTab = 3;
-                    chatbackInputType = 0;
-                    menuVisible = false;
-                    showSocialInput = false;
-                    modalMessage = null;
-                    multizone = 0;
-                    flashingTab = -1;
-                    designGenderMale = true;
-                    validateCharacterDesign();
-                    for (int i = 0; i < 5; i++) {
-                        designColors[i] = 0;
-                    }
-                    for (int i = 0; i < 5; i++) {
-                        playerOptions[i] = null;
-                        playerOptionPushDown[i] = false;
-                    }
-                    prepareGameScreen();
-                    return;
-                }
-                case 3 -> {
-                    loginMessage0 = "";
-                    loginMessage1 = "Invalid username or password.";
-                    return;
-                }
-                case 4 -> {
-                    loginMessage0 = "Your account has been disabled.";
-                    loginMessage1 = "Please check your message-centre for details.";
-                    return;
-                }
-                case 5 -> {
-                    loginMessage0 = "Your account is already logged in.";
-                    loginMessage1 = "Try again in 60 secs...";
-                    return;
-                }
-                case 6 -> {
-                    loginMessage0 = "RuneScape has been updated!";
-                    loginMessage1 = "Please reload this page.";
-                    return;
-                }
-                case 7 -> {
-                    loginMessage0 = "This world is full.";
-                    loginMessage1 = "Please use a different world.";
-                    return;
-                }
-                case 8 -> {
-                    loginMessage0 = "Unable to connect.";
-                    loginMessage1 = "Login server offline.";
-                    return;
-                }
-                case 9 -> {
-                    loginMessage0 = "Login limit exceeded.";
-                    loginMessage1 = "Too many connections from your address.";
-                    return;
-                }
-                case 10 -> {
-                    loginMessage0 = "Unable to connect.";
-                    loginMessage1 = "Bad session id.";
-                    return;
-                }
-                case 11 -> {
-                    loginMessage0 = "Login server rejected session.";
-                    loginMessage1 = "Please try again.";
-                    return;
-                }
-                case 12 -> {
-                    loginMessage0 = "You need a members account to login to this world.";
-                    loginMessage1 = "Please subscribe, or use a different world.";
-                    return;
-                }
-                case 13 -> {
-                    loginMessage0 = "Could not complete login.";
-                    loginMessage1 = "Please try using a different world.";
-                    return;
-                }
-                case 14 -> {
-                    loginMessage0 = "The server is being updated.";
-                    loginMessage1 = "Please wait 1 minute and try again.";
-                    return;
-                }
-                case 15 -> {
-                    ingame = true;
-                    out.position = 0;
-                    in.position = 0;
-                    packetType = -1;
-                    lastPacketType0 = -1;
-                    lastPacketType1 = -1;
-                    lastPacketType2 = -1;
-                    packetSize = 0;
-                    idleNetCycles = 0;
-                    systemUpdateTimer = 0;
-                    menuSize = 0;
-                    menuVisible = false;
-                    sceneLoadStartTime = System.currentTimeMillis();
-                    return;
-                }
-                case 16 -> {
-                    loginMessage0 = "Login attempts exceeded.";
-                    loginMessage1 = "Please wait 1 minute and try again.";
-                    return;
-                }
-                case 17 -> {
-                    loginMessage0 = "You are standing in a members-only area.";
-                    loginMessage1 = "To play on this world move to a free area first";
-                    return;
-                }
-                case 20 -> {
-                    loginMessage0 = "Invalid loginserver requested";
-                    loginMessage1 = "Please try using a different world.";
-                    return;
-                }
-                case 21 -> {
-                    for (int remaining = connection.read(); remaining >= 0; remaining--) {
-                        loginMessage0 = "You have only just left another world";
-                        loginMessage1 = "Your profile will be transferred in: " + remaining + " seconds";
-                        drawTitleScreen(true);
-
-                        try {
-                            Thread.sleep(1000L);
-                        } catch (InterruptedException ignored) {
-                        }
-                    }
-                    login(username, password, reconnect);
-                    return;
-                }
-                case -1 -> {
-                    if (lastResponse == 0) {
-                        if (loginAttempts < 2) {
-                            try {
-                                Thread.sleep(2000L);
-                            } catch (InterruptedException ignored) {
-                            }
-                            loginAttempts++;
-                            login(username, password, reconnect);
-                        } else {
-                            loginMessage0 = "No response from loginserver";
-                            loginMessage1 = "Please wait 1 minute and try again.";
-                        }
-                    } else {
-                        loginMessage0 = "No response from server";
-                        loginMessage1 = "Please try using a different world.";
-                    }
-                }
-                default -> {
-                    System.out.println("response:" + response);
-                    loginMessage0 = "Unexpected server response";
-                    loginMessage1 = "Please try using a different world.";
-                }
-            }
-        } catch (IOException _ex) {
+        cancelLogin();
+        if (!reconnect) {
             loginMessage0 = "";
-            loginMessage1 = "Error connecting to server.";
+            loginMessage1 = "Connecting to server...";
         }
+        loginAttempt = new LoginAttempt(this, username, password, reconnect);
+        startThread(loginAttempt, "login", 5);
+    }
+
+    private void cancelLogin() {
+        if (loginAttempt != null) {
+            loginAttempt.cancel();
+            loginAttempt = null;
+        }
+    }
+
+    /**
+     * Shows how the login is getting on, and starts the game when it has worked.
+     */
+    private void updateLogin() {
+        LoginAttempt attempt = loginAttempt;
+        LoginAttempt.Result result = attempt.result();
+        LoginAttempt.Message message = attempt.message();
+
+        if (!attempt.reconnect) {
+            loginMessage0 = message.line0();
+            loginMessage1 = message.line1();
+        }
+
+        if (result == null) {
+            if (!attempt.reconnect) {
+                updateTitle();
+            }
+            return;
+        }
+
+        loginAttempt = null;
+        if (connection != null) {
+            // The one that was lost. A server that still had the player in the game takes them over from
+            // it, so it stays open until then.
+            connection.close();
+        }
+        connection = result.connection();
+
+        if (connection != null) {
+            randomIn = result.randomIn();
+            out.random = result.randomOut();
+            if (result.answer() == LoginAttempt.SAME_SESSION) {
+                resumeSession();
+            } else {
+                startSession(result.rights(), result.flagged());
+            }
+        } else if (attempt.reconnect) {
+            logout();
+        }
+    }
+
+    private void startSession(int rights, boolean flagged) {
+        this.rights = rights;
+        this.flagged = flagged;
+        prevMousePressTime = 0L;
+        lastWriteDuplicates = 0;
+        mouseRecorder.length = 0;
+        super.focused = true;
+        _focused = true;
+        ingame = true;
+        out.position = 0;
+        in.position = 0;
+        packetType = -1;
+        lastPacketType0 = -1;
+        lastPacketType1 = -1;
+        lastPacketType2 = -1;
+        packetSize = 0;
+        idleNetCycles = 0;
+        systemUpdateTimer = 0;
+        idleTimeout = 0;
+        hintType = 0;
+        menuSize = 0;
+        menuVisible = false;
+        super.idleCycles = 0;
+        Arrays.fill(messageText, null);
+        objSelected = 0;
+        spellSelected = 0;
+        sceneState = 0;
+        waveCount = 0;
+        cameraAnticheatOffsetX = (int) (Math.random() * 100D) - 50;
+        cameraAnticheatOffsetZ = (int) (Math.random() * 110D) - 55;
+        cameraAnticheatAngle = (int) (Math.random() * 80D) - 40;
+        minimapAnticheatAngle = (int) (Math.random() * 120D) - 60;
+        minimapZoom = (int) (Math.random() * 30D) - 20;
+        orbitCameraYaw = ((int) (Math.random() * 20D) - 10) & 0x7ff;
+        minimapState = 0;
+        minimapLevel = -1;
+        flagSceneTileX = 0;
+        flagSceneTileZ = 0;
+        playerCount = 0;
+        npcCount = 0;
+        for (int i = 0; i < MAX_PLAYER_COUNT; i++) {
+            players[i] = null;
+            playerAppearanceBuffer[i] = null;
+        }
+        for (int i = 0; i < 16384; i++) {
+            npcs[i] = null;
+        }
+        localPlayer = players[LOCAL_PLAYER_INDEX] = new PlayerEntity();
+        projectiles.clear();
+        spotanims.clear();
+        for (int level = 0; level < 4; level++) {
+            for (int x = 0; x < 104; x++) {
+                for (int z = 0; z < 104; z++) {
+                    levelObjStacks[level][x][z] = null;
+                }
+            }
+        }
+        temporaryLocs = new DoublyLinkedList();
+        friendlistStatus = 0;
+        friendCount = 0;
+        ignoreCount = 0;
+        stickyChatInterfaceID = -1;
+        chatInterfaceID = -1;
+        viewportInterfaceID = -1;
+        sidebarInterfaceID = -1;
+        viewportOverlayInterfaceID = -1;
+        pressedContinueOption = false;
+        selectedTab = 3;
+        chatbackInputType = 0;
+        menuVisible = false;
+        showSocialInput = false;
+        modalMessage = null;
+        multizone = 0;
+        flashingTab = -1;
+        designGenderMale = true;
+        validateCharacterDesign();
+        for (int i = 0; i < 5; i++) {
+            designColors[i] = 0;
+        }
+        for (int i = 0; i < 5; i++) {
+            playerOptions[i] = null;
+            playerOptionPushDown[i] = false;
+        }
+        hdScenes[0].clear(); // the last player's world
+        prepareGameScreen();
+    }
+
+    private void resumeSession() {
+        ingame = true;
+        out.position = 0;
+        in.position = 0;
+        packetType = -1;
+        lastPacketType0 = -1;
+        lastPacketType1 = -1;
+        lastPacketType2 = -1;
+        packetSize = 0;
+        idleNetCycles = 0;
+        systemUpdateTimer = 0;
+        menuSize = 0;
+        menuVisible = false;
+        sceneLoadStartTime = System.currentTimeMillis();
     }
 
     public boolean tryMove(int type, int srcX, int srcZ, int dx, int dz, int locType, int locWidth, int locLength, int locAngle, int locInteractionFlags, boolean tryNearest) {
@@ -7323,11 +7342,11 @@ public class Game extends GameShell {
             }
 
             if (locType != 0) {
-                if (((locType < 5) || (locType == 10)) && levelCollisionMap[currentLevel].reachedDestination(x, z, dx, dz, locAngle, locType - 1)) {
+                if (((locType < 5) || (locType == 10)) && levelCollisionMap[currentLevel].reachedWall(x, z, dx, dz, locType - 1, locAngle)) {
                     arrived = true;
                     break;
                 }
-                if ((locType < 10) && levelCollisionMap[currentLevel].reachedWall(x, z, dx, dz, locType - 1, locAngle)) {
+                if ((locType < 10) && levelCollisionMap[currentLevel].reachedWallDecoration(x, z, dx, dz, locType - 1, locAngle)) {
                     arrived = true;
                     break;
                 }
@@ -7548,7 +7567,7 @@ public class Game extends GameShell {
     }
 
     private void readNPCGraphic(NPCEntity npc) {
-        npc.spotanimID = in.readU16();
+        npc.spotanimID = toSpotanimID(in.readU16());
         npc.spotanimOffset = in.readU16();
         npc.spotanimLastCycle = loopCycle + in.readU16();
         npc.spotanimFrame = 0;
@@ -7556,16 +7575,10 @@ public class Game extends GameShell {
         if (npc.spotanimLastCycle > loopCycle) {
             npc.spotanimFrame = -1;
         }
-        if (npc.spotanimID == 65535) {
-            npc.spotanimID = -1;
-        }
     }
 
     private void readNPCTargetEntity(NPCEntity npc) {
-        npc.targetID = in.readU16();
-        if (npc.targetID == 65535) {
-            npc.targetID = -1;
-        }
+        npc.targetID = toTargetID(in.readU16());
     }
 
     private void readNPCTargetTile(NPCEntity npc) {
@@ -7581,30 +7594,33 @@ public class Game extends GameShell {
     private void readNPCDamage1(NPCEntity npc) {
         int damage = in.readU8C();
         int type = in.readU8S();
-        npc.hit(type, damage);
+        hit(npc, type, damage);
         npc.combatCycle = loopCycle + 300;
         npc.health = in.readU8S();
         npc.totalHealth = in.readU8C();
     }
 
     private void readNPCTransform(NPCEntity npc) {
-        npc.type = NPCType.get(in.readU16LEA());
-        npc.size = npc.type.size;
-        npc.turnSpeed = npc.type.turnSpeed;
-        npc.seqWalkID = npc.type.seqWalkID;
-        npc.seqTurnAroundID = npc.type.seqTurnAroundID;
-        npc.seqTurnLeftID = npc.type.seqTurnLeftID;
-        npc.seqTurnRightID = npc.type.seqTurnRightID;
-        npc.seqStandID = npc.type.seqStandID;
+        int id = in.readU16LEA();
+        if (!isKnown("NPC", id, NPCType.count)) {
+            return;
+        }
+        setType(npc, NPCType.get(id));
+    }
+
+    private static void setType(NPCEntity npc, NPCType type) {
+        npc.type = type;
+        npc.size = type.size;
+        npc.turnSpeed = type.turnSpeed;
+        npc.seqWalkID = type.seqWalkID;
+        npc.seqTurnAroundID = type.seqTurnAroundID;
+        npc.seqTurnLeftID = type.seqTurnLeftID;
+        npc.seqTurnRightID = type.seqTurnRightID;
+        npc.seqStandID = type.seqStandID;
     }
 
     private void readNPCAnimation(NPCEntity npc) {
-        int seqID = in.readU16LE();
-
-        if (seqID == 65535) {
-            seqID = -1;
-        }
-
+        int seqID = toSeqID(in.readU16LE());
         int delay = in.readU8();
         if ((seqID == npc.primarySeqID) && (seqID != -1)) {
             int style = SeqType.instances[seqID].replayStyle;
@@ -7632,7 +7648,7 @@ public class Game extends GameShell {
     private void readNPCDamage0(NPCEntity npc) {
         int damage = in.readU8A();
         int type = in.readU8C();
-        npc.hit(type, damage);
+        hit(npc, type, damage);
         npc.combatCycle = loopCycle + 300;
         npc.health = in.readU8A();
         npc.totalHealth = in.readU8();
@@ -7832,7 +7848,7 @@ public class Game extends GameShell {
                     }
                 }
             } catch (Exception e) {
-                Log.warn("Could not play sound " + waveIDs[wave], e);
+                Log.warnOnce("Could not play sound " + waveIDs[wave], e);
             }
 
             if (!failed || (waveDelay[wave] == -5)) {
@@ -7968,53 +7984,38 @@ public class Game extends GameShell {
         drawToFrame(this::drawErrorMessage);
     }
 
-    private void drawErrorMessage(Graphics2D g) {
+    void drawErrorMessage(Graphics2D g) {
         g.setColor(Color.black);
         g.fillRect(0, 0, 765, 503);
 
-        int y = 35;
-
-        if (errorLoading) {
-            g.setFont(new java.awt.Font("Helvetica", java.awt.Font.BOLD, 16));
-            g.setColor(Color.yellow);
-            g.drawString("Sorry, an error has occured whilst loading RuneScape", 30, y);
-            y += 50;
-            g.setColor(Color.white);
-            g.drawString("To fix this try the following (in order):", 30, y);
-            y += 50;
-            g.setColor(Color.white);
-            g.setFont(new java.awt.Font("Helvetica", java.awt.Font.BOLD, 12));
-            g.drawString("1: Try closing ALL open web-browser windows, and reloading", 30, y);
-            y += 30;
-            g.drawString("2: Try clearing your web-browsers cache from tools->internet options", 30, y);
-            y += 30;
-            g.drawString("3: Try using a different game-world", 30, y);
-            y += 30;
-            g.drawString("4: Try rebooting your computer", 30, y);
-            y += 30;
-            g.drawString("5: Try selecting a different version of Java from the play-game menu", 30, y);
-        }
-
-        if (errorHost) {
-            g.setFont(new java.awt.Font("Helvetica", java.awt.Font.BOLD, 20));
-            g.setColor(Color.white);
-            g.drawString("Error - unable to load game!", 50, 50);
-            g.drawString("To play RuneScape make sure you play from", 50, 100);
-            g.drawString("http://www.runescape.com", 50, 150);
-        }
+        List<String> lines = new ArrayList<>();
 
         if (errorStarted) {
-            g.setColor(Color.yellow);
-            g.drawString("Error a copy of RuneScape already appears to be loaded", 30, y);
-            y += 50;
-            g.setColor(Color.white);
-            g.drawString("To fix this try the following (in order):", 30, y);
-            y += 50;
-            g.setColor(Color.white);
-            g.setFont(new java.awt.Font("Helvetica", java.awt.Font.BOLD, 12));
-            g.drawString("1: Try closing ALL open web-browser windows, and reloading", 30, y);
+            lines.add("Error: a copy of the game already appears to be running");
+            lines.add("1: Close all windows of the client, and start it again");
+            lines.add("2: Restart your computer");
+        } else {
+            lines.add("Sorry, an error has occurred while loading the game");
+            lines.add("1: Close the client, and start it again");
+            lines.add("2: Check that the server is running, and that the client is made for it");
+            if (Signlink.cacheFolder != null) {
+                lines.add("3: Rename this folder, so that everything is downloaded again: " + Signlink.cacheFolder);
+            }
+            if (Log.file() != null) {
+                lines.add("What went wrong is in this file: " + Log.file());
+            }
+        }
+
+        g.setFont(new java.awt.Font("Helvetica", java.awt.Font.BOLD, 16));
+        g.setColor(Color.yellow);
+        g.drawString(lines.removeFirst(), 30, 35);
+        g.setColor(Color.white);
+        g.drawString("To fix this try the following (in order):", 30, 85);
+        g.setFont(new java.awt.Font("Helvetica", java.awt.Font.BOLD, 12));
+        int y = 135;
+        for (String line : lines) {
+            g.drawString(line, 30, y);
             y += 30;
-            g.drawString("2: Try rebooting your computer, and reloading", 30, y);
         }
     }
 
@@ -8028,11 +8029,13 @@ public class Game extends GameShell {
     }
 
     public void updateEntity(PathingEntity entity) {
+        entity.beginMovement();
+
         if ((entity.x < 128) || (entity.z < 128) || (entity.x >= 13184) || (entity.z >= 13184)) {
             entity.primarySeqID = -1;
             entity.spotanimID = -1;
-            entity.forceMoveEndCycle = 0;
             entity.forceMoveStartCycle = 0;
+            entity.forceMoveEndCycle = 0;
             entity.x = (entity.pathTileX[0] * 128) + (entity.size * 64);
             entity.z = (entity.pathTileZ[0] * 128) + (entity.size * 64);
             entity.resetPath();
@@ -8040,15 +8043,15 @@ public class Game extends GameShell {
         if ((entity == localPlayer) && ((entity.x < 1536) || (entity.z < 1536) || (entity.x >= 11776) || (entity.z >= 11776))) {
             entity.primarySeqID = -1;
             entity.spotanimID = -1;
-            entity.forceMoveEndCycle = 0;
             entity.forceMoveStartCycle = 0;
+            entity.forceMoveEndCycle = 0;
             entity.x = (entity.pathTileX[0] * 128) + (entity.size * 64);
             entity.z = (entity.pathTileZ[0] * 128) + (entity.size * 64);
             entity.resetPath();
         }
-        if (entity.forceMoveEndCycle > loopCycle) {
+        if (entity.forceMoveStartCycle > loopCycle) {
             updateForceMovement(entity);
-        } else if (entity.forceMoveStartCycle >= loopCycle) {
+        } else if (entity.forceMoveEndCycle >= loopCycle) {
             startForceMovement(entity);
         } else {
             updateMovement(entity);
@@ -8058,7 +8061,7 @@ public class Game extends GameShell {
     }
 
     public void updateForceMovement(PathingEntity entity) {
-        int delta = entity.forceMoveEndCycle - loopCycle;
+        int delta = entity.forceMoveStartCycle - loopCycle;
         int dstX = (entity.forceMoveStartSceneTileX * 128) + (entity.size * 64);
         int dstZ = (entity.forceMoveStartSceneTileZ * 128) + (entity.size * 64);
 
@@ -8082,9 +8085,14 @@ public class Game extends GameShell {
     }
 
     public void startForceMovement(PathingEntity entity) {
-        if ((entity.forceMoveStartCycle == loopCycle) || (entity.primarySeqID == -1) || (entity.primarySeqDelay != 0) || ((entity.primarySeqCycle + 1) > SeqType.instances[entity.primarySeqID].getFrameDuration(entity.primarySeqFrame))) {
-            int duration = entity.forceMoveStartCycle - entity.forceMoveEndCycle;
-            int delta = loopCycle - entity.forceMoveEndCycle;
+        if ((entity.forceMoveEndCycle == loopCycle) || (entity.primarySeqID == -1) || (entity.primarySeqDelay != 0) || ((entity.primarySeqCycle + 1) > SeqType.instances[entity.primarySeqID].getFrameDuration(entity.primarySeqFrame))) {
+            int duration = entity.forceMoveEndCycle - entity.forceMoveStartCycle;
+            int delta = loopCycle - entity.forceMoveStartCycle;
+
+            if (duration <= 0) {
+                duration = delta = 1; // over as soon as it starts
+            }
+
             int dx0 = (entity.forceMoveStartSceneTileX * 128) + (entity.size * 64);
             int dz0 = (entity.forceMoveStartSceneTileZ * 128) + (entity.size * 64);
             int dx1 = (entity.forceMoveEndSceneTileX * 128) + (entity.size * 64);
@@ -8367,7 +8375,7 @@ public class Game extends GameShell {
 
             // we're moving, and it's not due to a force move:
             //  pause primary sequence
-            if ((seq.moveStyle == 1) && (e.seqPathLength > 0) && (e.forceMoveEndCycle <= loopCycle) && (e.forceMoveStartCycle < loopCycle)) {
+            if ((seq.moveStyle == 1) && (e.seqPathLength > 0) && (e.forceMoveStartCycle <= loopCycle) && (e.forceMoveEndCycle < loopCycle)) {
                 e.primarySeqDelay = 1;
                 return;
             }
@@ -8416,7 +8424,7 @@ public class Game extends GameShell {
             redrawSideicons = true;
             redrawPrivacySettings = true;
             if (sceneState != 2) {
-                blit(areaViewport, 4, 4);
+                blitViewport();
                 blit(areaMapback, 550, 4);
             }
         }
@@ -8696,7 +8704,9 @@ public class Game extends GameShell {
             if ((anim.level != currentLevel) || anim.seqComplete) {
                 anim.unlink();
             } else if (loopCycle >= anim.startCycle) {
-                anim.update(delta);
+                if (!betweenTicks) {
+                    anim.update(delta);
+                }
                 if (anim.seqComplete) {
                     anim.unlink();
                 } else {
@@ -8882,7 +8892,10 @@ public class Game extends GameShell {
             }
         }
 
-        if (child.transparency == 0) {
+        if (child.fill && (child.gradientColor != -1)) {
+            int alpha = 256 - (child.transparency & 0xff);
+            Draw2D.fillGradientY(x, y, child.width, child.height, rgb, alpha, child.gradientColor, alpha);
+        } else if (child.transparency == 0) {
             if (child.fill) {
                 Draw2D.fillRect(x, y, child.width, child.height, rgb);
             } else {
@@ -9590,6 +9603,10 @@ public class Game extends GameShell {
         boolean updated = false;
         IfType parent = IfType.instances[id];
 
+        if (parent.childID == null) {
+            return false;
+        }
+
         for (int k = 0; k < parent.childID.length; k++) {
             if (parent.childID[k] == -1) {
                 break;
@@ -9634,8 +9651,9 @@ public class Game extends GameShell {
         int top = 3;
 
         if (cameraPitch < 310) {
-            int cameraLocalTileX = cameraX >> 7;
-            int cameraLocalTileZ = cameraZ >> 7;
+            // Zoomed out near the edge of the map, the camera can be outside it.
+            int cameraLocalTileX = Math.clamp(cameraX >> 7, 0, 103);
+            int cameraLocalTileZ = Math.clamp(cameraZ >> 7, 0, 103);
             int playerLocalTileX = localPlayer.x >> 7;
             int playerLocalTileZ = localPlayer.z >> 7;
 
@@ -9690,7 +9708,7 @@ public class Game extends GameShell {
                         }
                     }
                 }
-            } else {
+            } else if (tileDeltaZ > 0) { // 0: zoomed in, with the camera above the player's own tile
                 int delta = (tileDeltaX * 0x10000) / tileDeltaZ;
                 int accumulator = 32768;
 
@@ -9734,7 +9752,7 @@ public class Game extends GameShell {
     public int getTopLevelCutscene() {
         int y = getHeightmapY(currentLevel, cameraX, cameraZ);
 
-        if (((y - cameraY) < 800) && ((levelTileFlags[currentLevel][cameraX >> 7][cameraZ >> 7] & 4) != 0)) {
+        if (((y - cameraY) < 800) && ((levelTileFlags[currentLevel][Math.clamp(cameraX >> 7, 0, 103)][Math.clamp(cameraZ >> 7, 0, 103)] & 4) != 0)) {
             return currentLevel;
         } else {
             return 3;
@@ -9867,7 +9885,7 @@ public class Game extends GameShell {
                 }
             } while (true);
         } catch (Exception e) {
-            Log.warn("Interface script " + scriptId + " failed", e);
+            Log.warnOnce("Interface script " + scriptId + " failed", e);
             return -1;
         }
     }
@@ -10045,7 +10063,43 @@ public class Game extends GameShell {
      * @see #projectY
      */
     public void projectFromGround(PathingEntity entity, int height) {
-        projectFromGround(entity.x, height, entity.z);
+        if (isHd()) {
+            projectExact(entity.drawX(tickFraction), height, entity.drawZ(tickFraction));
+        } else {
+            projectFromGround(entity.x, height, entity.z);
+        }
+    }
+
+    /**
+     * {@link #projectFromGround} for HD mode, where neither the point nor the camera has to be at a whole
+     * position.
+     */
+    private void projectExact(double x, int height, double z) {
+        projectX = -1;
+        projectY = -1;
+
+        if ((x < 128) || (z < 128) || (x > 13056) || (z > 13056)) {
+            return;
+        }
+
+        double pitch = exactCameraPitch * (Math.PI / 1024);
+        double yaw = exactCameraYaw * (Math.PI / 1024);
+        double right = x - exactCameraX;
+        double down = getExactHeight(currentLevel, x, z) - height - exactCameraY;
+        double ahead = z - exactCameraZ;
+
+        double tmp = (ahead * Math.sin(yaw)) + (right * Math.cos(yaw));
+        ahead = (ahead * Math.cos(yaw)) - (right * Math.sin(yaw));
+        right = tmp;
+
+        tmp = (down * Math.cos(pitch)) - (ahead * Math.sin(pitch));
+        ahead = (down * Math.sin(pitch)) + (ahead * Math.cos(pitch));
+        down = tmp;
+
+        if (ahead >= 50) {
+            projectX = (int) Math.round(Draw3D.centerX + ((right * 512) / ahead));
+            projectY = (int) Math.round(Draw3D.centerY + ((down * 512) / ahead));
+        }
     }
 
     /**
@@ -10060,6 +10114,10 @@ public class Game extends GameShell {
      * @see #projectY
      */
     public void projectFromGround(int x, int height, int z) {
+        if (isHd()) {
+            projectExact(x, height, z);
+            return;
+        }
         if ((x < 128) || (z < 128) || (x > 13056) || (z > 13056)) {
             projectX = -1;
             projectY = -1;
@@ -10220,14 +10278,24 @@ public class Game extends GameShell {
         }
     }
 
+    /**
+     * Prepares to download a file from the server's web address.
+     */
+    URLConnection openWeb(String s) throws IOException {
+        URLConnection connection = getCodeBase().resolve("/" + s).toURL().openConnection();
+        connection.setConnectTimeout(CONNECT_TIMEOUT_MS);
+        connection.setReadTimeout(DOWNLOAD_TIMEOUT_MS);
+        return connection;
+    }
+
     public DataInputStream openURL(String s) throws IOException {
         if (!jaggrabEnabled) {
-            return new DataInputStream(getCodeBase().resolve(s).toURL().openStream());
+            return new DataInputStream(openWeb(s).getInputStream());
         }
 
         closeJaggrabSocket();
-        jaggrabSocket = openSocket(43595);
-        jaggrabSocket.setSoTimeout(10000);
+        jaggrabSocket = openSocket(43595 + portOffset);
+        jaggrabSocket.setSoTimeout(DOWNLOAD_TIMEOUT_MS);
         InputStream in = jaggrabSocket.getInputStream();
         OutputStream out = jaggrabSocket.getOutputStream();
         out.write(("JAGGRAB /" + s + "\n\n").getBytes(StandardCharsets.US_ASCII));
@@ -10387,7 +10455,7 @@ public class Game extends GameShell {
         }
     }
 
-    public void drawTitleScreen(boolean hideButtons) throws IOException {
+    public void drawTitleScreen(boolean loggingIn) throws IOException {
         loadTitle();
         imageTitle4.bind();
         imageTitlebox.blit(0, 0);
@@ -10428,16 +10496,16 @@ public class Game extends GameShell {
 
             fontBold12.drawStringTaggable("Password: " + StringUtil.toAsterisks(password) + (titleLoginField == 1 & loopCycle % 40 < 20 ? "@yel@|" : ""), (w / 2) - 88, y, 0xffffff, true);
 
-            if (!hideButtons) {
-                int x = (w / 2) - 80;
-                y = (h / 2) + 50;
+            int x = (w / 2) - 80;
+            y = (h / 2) + 50;
+            if (!loggingIn) {
                 imageTitlebutton.blit(x - 73, y - 20);
                 fontBold12.drawStringTaggableCenter("Login", x, y + 5, 0xffffff, true);
-
-                x = (w / 2) + 80;
-                imageTitlebutton.blit(x - 73, y - 20);
-                fontBold12.drawStringTaggableCenter("Cancel", x, y + 5, 0xffffff, true);
             }
+
+            x = (w / 2) + 80;
+            imageTitlebutton.blit(x - 73, y - 20);
+            fontBold12.drawStringTaggableCenter("Cancel", x, y + 5, 0xffffff, true);
         }
 
         if (titleScreenState == 3) {
@@ -10518,7 +10586,7 @@ public class Game extends GameShell {
         int pos = in.readU8();
         int x = baseX + ((pos >> 4) & 7);
         int z = baseZ + (pos & 7);
-        if ((x >= 0) && (z >= 0) && (x < 104) && (z < 104)) {
+        if ((x >= 0) && (z >= 0) && (x < 104) && (z < 104) && isKnown("item", objID, ObjType.count)) {
             ObjEntity stack = new ObjEntity();
             stack.id = objID;
             stack.count = objCount;
@@ -10537,7 +10605,7 @@ public class Game extends GameShell {
         int z = baseZ + (pos & 7);
         int ownerPID = in.readU16A();
         int objCount = in.readU16();
-        if ((x >= 0) && (z >= 0) && (x < 104) && (z < 104) && (ownerPID != localPID)) {
+        if ((x >= 0) && (z >= 0) && (x < 104) && (z < 104) && (ownerPID != localPID) && isKnown("item", objID, ObjType.count)) {
             ObjEntity obj = new ObjEntity();
             obj.id = objID;
             obj.count = objCount;
@@ -10603,6 +10671,9 @@ public class Game extends GameShell {
         int info = in.readU8S();
         int kind = info >> 2;
         int rotation = info & 3;
+        if (!isKnown("kind of object", kind, LOC_KIND_TO_CLASS_ID.length)) {
+            return;
+        }
         int classID = LOC_KIND_TO_CLASS_ID[kind];
         if ((x >= 0) && (z >= 0) && (x < 104) && (z < 104)) {
             appendLoc(-1, id, rotation, classID, z, kind, currentLevel, x, 0);
@@ -10616,12 +10687,17 @@ public class Game extends GameShell {
         int info = in.readU8S();
         int kind = info >> 2;
         int rotation = info & 3;
-        int classID = LOC_KIND_TO_CLASS_ID[kind];
         int seqID = in.readU16A();
 
         if ((x < 0) || (z < 0) || (x >= 103) || (z >= 103)) {
             return;
         }
+
+        if (!isKnown("kind of object", kind, LOC_KIND_TO_CLASS_ID.length) || !isKnown("animation", seqID, SeqType.count)) {
+            return;
+        }
+
+        int classID = LOC_KIND_TO_CLASS_ID[kind];
 
         int heightmapSW = levelHeightmap[currentLevel][x][z];
         int heightmapSE = levelHeightmap[currentLevel][x + 1][z];
@@ -10676,10 +10752,13 @@ public class Game extends GameShell {
         int info = in.readU8C();
         int kind = info >> 2;
         int rotation = info & 3;
-        int classID = LOC_KIND_TO_CLASS_ID[kind];
         int pos = in.readU8();
         int x = baseX + ((pos >> 4) & 7);
         int z = baseZ + (pos & 7);
+        if (!isKnown("kind of object", kind, LOC_KIND_TO_CLASS_ID.length)) {
+            return;
+        }
+        int classID = LOC_KIND_TO_CLASS_ID[kind];
         if ((x >= 0) && (z >= 0) && (x < 104) && (z < 104)) {
             appendLoc(-1, -1, rotation, classID, z, kind, currentLevel, x, 0);
         }
@@ -10697,10 +10776,19 @@ public class Game extends GameShell {
         int info = in.readU8S();
         int kind = info >> 2;
         int rotation = info & 3;
-        int classID = LOC_KIND_TO_CLASS_ID[kind];
         byte minX = in.read8();
         int locID = in.readU16();
         byte minZ = in.read8C();
+
+        if ((x < 0) || (z < 0) || (x >= 104) || (z >= 104)) {
+            return;
+        }
+
+        if (!isKnown("kind of object", kind, LOC_KIND_TO_CLASS_ID.length) || !isPlayerIndex(pid)) {
+            return;
+        }
+
+        int classID = LOC_KIND_TO_CLASS_ID[kind];
         PlayerEntity player;
 
         if (pid == localPID) {
@@ -10760,11 +10848,11 @@ public class Game extends GameShell {
         int pos = in.readU8();
         int x = baseX + ((pos >> 4) & 7);
         int z = baseZ + (pos & 7);
-        int id = in.readU16();
+        int id = toSpotanimID(in.readU16());
         int y = in.readU8();
         int delay = in.readU16();
 
-        if ((x >= 0) && (z >= 0) && (x < 104) && (z < 104)) {
+        if ((x >= 0) && (z >= 0) && (x < 104) && (z < 104) && (id != -1)) {
             x = (x * 128) + 64;
             z = (z * 128) + 64;
             SpotAnimEntity anim = new SpotAnimEntity(currentLevel, loopCycle, delay, id, getHeightmapY(currentLevel, x, z) - y, z, x);
@@ -10780,7 +10868,7 @@ public class Game extends GameShell {
         int info = in.readU8();
         int maxDist = (info >> 4) & 0xf;
         int loopCount = info & 0b111;
-        if ((localPlayer.pathTileX[0] >= (x - maxDist)) && (localPlayer.pathTileX[0] <= (x + maxDist)) && (localPlayer.pathTileZ[0] >= (z - maxDist)) && (localPlayer.pathTileZ[0] <= (z + maxDist)) && waveEnabled && !lowmem && (waveCount < 50)) {
+        if ((localPlayer.pathTileX[0] >= (x - maxDist)) && (localPlayer.pathTileX[0] <= (x + maxDist)) && (localPlayer.pathTileZ[0] >= (z - maxDist)) && (localPlayer.pathTileZ[0] <= (z + maxDist)) && waveEnabled && !lowmem && (waveCount < 50) && isKnown("sound", waveID, SoundTrack.delays.length)) {
             waveIDs[waveCount] = waveID;
             waveLoops[waveCount] = loopCount;
             waveDelay[waveCount] = SoundTrack.delays[waveID];
@@ -10802,7 +10890,15 @@ public class Game extends GameShell {
         int duration = in.readU16();
         int peakPitch = in.readU8();
         int arcSize = in.readU8();
-        if ((srcX >= 0) && (srcZ >= 0) && (srcX < 104) && (srcZ < 104) && (dstX >= 0) && (dstZ >= 0) && (dstX < 104) && (dstZ < 104) && (spotanimID != 65535)) {
+
+        // An NPC plus 1, or a player as a negative number. Without a target it flies to its tile.
+        if ((targetID > 0) && !isKnown("NPC to hit", targetID - 1, npcs.length)) {
+            targetID = 0;
+        } else if ((targetID < 0) && !isPlayerIndex(-targetID - 1)) {
+            targetID = 0;
+        }
+
+        if ((srcX >= 0) && (srcZ >= 0) && (srcX < 104) && (srcZ < 104) && (dstX >= 0) && (dstZ >= 0) && (dstX < 104) && (dstZ < 104) && (spotanimID != 65535) && isKnown("graphic", spotanimID, SpotAnimType.count)) {
             srcX = (srcX * 128) + 64;
             srcZ = (srcZ * 128) + 64;
             dstX = (dstX * 128) + 64;
@@ -10890,6 +10986,7 @@ public class Game extends GameShell {
             }
         } else {
             if (titleScreenState == 2) {
+                boolean loggingIn = loginAttempt != null; // then there is only the cancel button
                 int fieldY = (super.screenHeight / 2) - 40;
                 fieldY += 30;
                 fieldY += 25;
@@ -10905,21 +11002,22 @@ public class Game extends GameShell {
                 int buttonY = (super.screenHeight / 2) + 50;
                 buttonY += 20;
 
-                if ((super.mouseClickButton == 1) && (super.mouseClickX >= (buttonX - 75)) && (super.mouseClickX <= (buttonX + 75)) && (super.mouseClickY >= (buttonY - 20)) && (super.mouseClickY <= (buttonY + 20))) {
-                    loginAttempts = 0;
+                if (!loggingIn && (super.mouseClickButton == 1) && (super.mouseClickX >= (buttonX - 75)) && (super.mouseClickX <= (buttonX + 75)) && (super.mouseClickY >= (buttonY - 20)) && (super.mouseClickY <= (buttonY + 20))) {
                     login(username, password, false);
-
-                    if (ingame) {
-                        return;
-                    }
+                    return;
                 }
 
                 buttonX = (super.screenWidth / 2) + 80;
 
                 if ((super.mouseClickButton == 1) && (super.mouseClickX >= (buttonX - 75)) && (super.mouseClickX <= (buttonX + 75)) && (super.mouseClickY >= (buttonY - 20)) && (super.mouseClickY <= (buttonY + 20))) {
+                    cancelLogin();
                     titleScreenState = 0;
                     username = "";
                     password = "";
+                }
+
+                if (loggingIn) {
+                    return;
                 }
 
                 do {
@@ -10955,7 +11053,11 @@ public class Game extends GameShell {
                         if ((key == 8) && (password.length() > 0)) {
                             password = password.substring(0, password.length() - 1);
                         }
-                        if ((key == 9) || (key == 10) || (key == 13)) {
+                        if (isEnterKey(key)) {
+                            login(username, password, false); // like the button
+                            return;
+                        }
+                        if (key == 9) {
                             titleLoginField = 0;
                         }
                         if (valid) {
@@ -10998,7 +11100,7 @@ public class Game extends GameShell {
         int y = ((dy * cosAngle) - (dx * sinAngle)) >> 16;
 
         if (distance > 2500) {
-            image.drawMasked(imageMapback, 83 - y - (image.cropH / 2) - 4, ((94 + x) - (image.cropW / 2)) + 4);
+            image.drawMasked(imageMapback, ((94 + x) - (image.cropW / 2)) + 4, 83 - y - (image.cropH / 2) - 4);
         } else {
             image.draw(((94 + x) - (image.cropW / 2)) + 4, 83 - y - (image.cropH / 2) - 4);
         }
@@ -11142,6 +11244,95 @@ public class Game extends GameShell {
         cameraYaw = yaw;
     }
 
+    /**
+     * Whether the client has something that the server named. The two need not have the same cache, and
+     * using an id that is not there would fail later, while updating or drawing.
+     *
+     * @param what what the id is of, for the log.
+     */
+    static boolean isKnown(String what, int id, int count) {
+        if ((id >= 0) && (id < count)) {
+            return true;
+        }
+        Log.warnOnce("The server sent an unknown " + what + ": " + id);
+        return false;
+    }
+
+    /**
+     * An interface or a part of one that the server named, or <code>null</code> if the client does not have
+     * it.
+     */
+    private static IfType getInterface(int id) {
+        if (!isKnown("interface", id, IfType.instances.length)) {
+            return null;
+        }
+        if (IfType.instances[id] == null) {
+            Log.warnOnce("The server sent an unused interface: " + id);
+        }
+        return IfType.instances[id];
+    }
+
+    /**
+     * An interface that shows items, or <code>null</code>.
+     */
+    private static IfType getInventory(int id) {
+        IfType iface = getInterface(id);
+        if ((iface != null) && (iface.inventorySlotObjID == null)) {
+            Log.warnOnce("The server sent items for interface " + id + ", which cannot show any");
+            return null;
+        }
+        return iface;
+    }
+
+    /**
+     * What an inventory packet puts in a slot: the id of the item plus 1, or 0 for nothing.
+     */
+    private static int toSlotObjID(int id) {
+        return ((id == 0) || isKnown("item", id - 1, ObjType.count)) ? id : 0;
+    }
+
+    /**
+     * An animation that the server sent, or -1 for none and for one that the client does not have.
+     */
+    static int toSeqID(int id) {
+        return ((id != 65535) && isKnown("animation", id, SeqType.count)) ? id : -1;
+    }
+
+    /**
+     * A graphic for a player, an NPC or the ground, or -1 for none. It ends with its animation, so one
+     * without an animation (they are meant for projectiles) could not be shown.
+     */
+    private static int toSpotanimID(int id) {
+        if ((id == 65535) || !isKnown("graphic", id, SpotAnimType.count)) {
+            return -1;
+        }
+        if (SpotAnimType.instances[id].seq == null) {
+            Log.warnOnce("The server sent a graphic without an animation: " + id);
+            return -1;
+        }
+        return id;
+    }
+
+    /**
+     * Who a player or an NPC faces, or -1 for nobody: the index of an NPC, or that of a player plus 32768.
+     */
+    private int toTargetID(int id) {
+        if (id == 65535) {
+            return -1;
+        } else if (id >= 32768) {
+            return isPlayerIndex(id - 32768) ? id : -1;
+        } else {
+            return isKnown("NPC to face", id, npcs.length) ? id : -1;
+        }
+    }
+
+    /**
+     * Whether there can be a player with this index. The one of this player is not a place in the list.
+     */
+    private boolean isPlayerIndex(int index) {
+        return (index == localPID) || isKnown("player", index, players.length);
+    }
+
     public boolean read() {
         if (connection == null) {
             return false;
@@ -11238,7 +11429,7 @@ public class Game extends GameShell {
                 case PacketIn.IF_VIEWPORT_AND_SIDEBAR -> readIfViewportAndSidebar();
                 case PacketIn.IF_SETSCROLLPOS -> readIfSetScrollPos();
                 case PacketIn.RESET_CLIENT_VARCACHE -> restoreVarCache();
-                case PacketIn.MESSAGE_PUBLIC -> readMessagePublic();
+                case PacketIn.MESSAGE_PRIVATE -> readMessagePrivate();
                 case PacketIn.ZONE_BASE -> {
                     baseZ = in.readU8C();
                     baseX = in.readU8C();
@@ -11267,8 +11458,11 @@ public class Game extends GameShell {
                 case PacketIn.INPUT_NAME -> openChatInput(2);
                 case PacketIn.IF_VIEWPORT -> readViewportInterface();
                 case PacketIn.IF_CHAT_STICKY -> {
-                    stickyChatInterfaceID = in.read16LEA();
-                    redrawChatback = true;
+                    int interfaceID = in.read16LEA();
+                    if ((interfaceID < 0) || (getInterface(interfaceID) != null)) {
+                        stickyChatInterfaceID = Math.max(interfaceID, -1);
+                        redrawChatback = true;
+                    }
                 }
                 case PacketIn.VARP_LARGE -> readVarpLarge();
                 case PacketIn.VARP_SMALL -> readVarpSmall();
@@ -11288,6 +11482,7 @@ public class Game extends GameShell {
             packetType = -1;
         } catch (IOException e) {
             tryReconnect();
+            return false;
         } catch (Exception e) {
             StringBuilder s2 = new StringBuilder("T2 (Packet Error) - " + packetType + "," + lastPacketType1 + "," + lastPacketType2 + " - " + packetSize + "," + (sceneBaseTileX + localPlayer.pathTileX[0]) + "," + (sceneBaseTileZ + localPlayer.pathTileZ[0]) + " - ");
             for (int j15 = 0; (j15 < packetSize) && (j15 < 50); j15++) {
@@ -11350,7 +11545,12 @@ public class Game extends GameShell {
 
     private void readIfSetPlayerHead() {
         int interfaceID = in.readU16LEA();
-        IfType iface = IfType.instances[interfaceID];
+        IfType iface = getInterface(interfaceID);
+
+        if (iface == null) {
+            return;
+        }
+
         iface.modelType = IfType.MODEL_TYPE_PLAYER;
 
         if (localPlayer.transmogrify == null) {
@@ -11369,15 +11569,19 @@ public class Game extends GameShell {
 
     private void readInventoryClear() {
         int interfaceID = in.readU16LE();
-        IfType iface = IfType.instances[interfaceID];
+        IfType iface = getInventory(interfaceID);
+
+        if (iface == null) {
+            return;
+        }
+
         for (int slot = 0; slot < iface.inventorySlotObjID.length; slot++) {
-            iface.inventorySlotObjID[slot] = -1;
             iface.inventorySlotObjID[slot] = 0;
         }
     }
 
     private void readIgnoreList() {
-        ignoreCount = packetSize / 8;
+        ignoreCount = Math.min(packetSize / 8, ignoreName37.length);
         for (int j1 = 0; j1 < ignoreCount; j1++) {
             ignoreName37[j1] = in.read64();
         }
@@ -11430,6 +11634,11 @@ public class Game extends GameShell {
         int skill = in.readU8();
         int experience = in.read32RME();
         int level = in.readU8();
+
+        if (!isKnown("skill", skill, skillLevel.length)) {
+            return;
+        }
+
         skillExperience[skill] = experience;
         skillLevel[skill] = level;
         skillBaseLevel[skill] = 1;
@@ -11445,6 +11654,11 @@ public class Game extends GameShell {
         int tab = in.readU8A();
         if (interfaceID == 65535) {
             interfaceID = -1;
+        } else if (getInterface(interfaceID) == null) {
+            return;
+        }
+        if (!isKnown("tab", tab, tabInterfaceID.length)) {
+            return;
         }
         tabInterfaceID[tab] = interfaceID;
         redrawSidebar = true;
@@ -11479,9 +11693,11 @@ public class Game extends GameShell {
         int x = in.read16();
         int y = in.read16LE();
         int interfaceID = in.readU16LE();
-        IfType iface = IfType.instances[interfaceID];
-        iface.x = x;
-        iface.y = y;
+        IfType iface = getInterface(interfaceID);
+        if (iface != null) {
+            iface.x = x;
+            iface.y = y;
+        }
     }
 
     private void readRebuildRegion() {
@@ -11536,7 +11752,7 @@ public class Game extends GameShell {
         areaViewport.bind();
         fontPlain12.drawStringCenter("Loading - please wait.", 257, 151, 0);
         fontPlain12.drawStringCenter("Loading - please wait.", 256, 150, 0xffffff);
-        blit(areaViewport, 4, 4);
+        blitViewport();
         present(); // fetching and building the region blocks
 
         if (packetType == PacketIn.REBUILD_REGION) {
@@ -11734,17 +11950,22 @@ public class Game extends GameShell {
 
     private void readIfViewportOverlay() {
         int interfaceID = in.read16LE();
-        if (interfaceID >= 0) {
+        if (interfaceID < 0) {
+            viewportOverlayInterfaceID = -1;
+        } else if (getInterface(interfaceID) != null) {
             resetInterfaceAnimation(interfaceID);
+            viewportOverlayInterfaceID = interfaceID;
         }
-        viewportOverlayInterfaceID = interfaceID;
     }
 
     private void readIfSetNPCHead() {
         int npcID = in.readU16LEA();
         int interfaceID = in.readU16LEA();
-        IfType.instances[interfaceID].modelType = IfType.MODEL_TYPE_NPC;
-        IfType.instances[interfaceID].modelID = npcID;
+        IfType iface = getInterface(interfaceID);
+        if ((iface != null) && isKnown("NPC", npcID, NPCType.count)) {
+            iface.modelType = IfType.MODEL_TYPE_NPC;
+            iface.modelID = npcID;
+        }
     }
 
     private void readZoneUpdate() {
@@ -11760,6 +11981,9 @@ public class Game extends GameShell {
         int jitterScale = in.readU8();
         int wobbleScale = in.readU8();
         int wobbleSpeed = in.readU8();
+        if (!isKnown("way to shake", type, cameraModifierEnabled.length)) {
+            return;
+        }
         cameraModifierEnabled[type] = true;
         cameraModifierJitter[type] = jitterScale;
         cameraModifierWobbleScale[type] = wobbleScale;
@@ -11771,7 +11995,7 @@ public class Game extends GameShell {
         int waveID = in.readU16();
         int loopCount = in.readU8();
         int delay = in.readU16();
-        if (waveEnabled && !lowmem && (waveCount < 50)) {
+        if (waveEnabled && !lowmem && (waveCount < 50) && isKnown("sound", waveID, SoundTrack.delays.length)) {
             waveIDs[waveCount] = waveID;
             waveLoops[waveCount] = loopCount;
             waveDelay[waveCount] = delay + SoundTrack.delays[waveID];
@@ -11963,6 +12187,10 @@ public class Game extends GameShell {
         int viewportInterfaceID = in.readU16A();
         int sidebarInterfaceID = in.readU16();
 
+        if ((getInterface(viewportInterfaceID) == null) || (getInterface(sidebarInterfaceID) == null)) {
+            return;
+        }
+
         if (chatInterfaceID != -1) {
             chatInterfaceID = -1;
             redrawChatback = true;
@@ -11983,7 +12211,7 @@ public class Game extends GameShell {
     private void readIfSetScrollPos() {
         int interfaceID = in.readU16LE();
         int scrollPos = in.readU16A();
-        IfType iface = IfType.instances[interfaceID];
+        IfType iface = getInterface(interfaceID);
         if ((iface != null) && (iface.type == IfType.TYPE_PARENT)) {
             if (scrollPos < 0) {
                 scrollPos = 0;
@@ -12005,7 +12233,7 @@ public class Game extends GameShell {
         }
     }
 
-    private void readMessagePublic() {
+    private void readMessagePrivate() {
         long name37 = in.read64();
         int messageID = in.read32();
         int role = in.readU8();
@@ -12050,7 +12278,11 @@ public class Game extends GameShell {
     }
 
     private void readTabHint() {
-        flashingTab = in.readU8S();
+        int tab = in.readU8S();
+        if (!isKnown("tab", tab, tabInterfaceID.length)) {
+            return;
+        }
+        flashingTab = tab;
         if (flashingTab == selectedTab) {
             if (flashingTab == 3) {
                 selectedTab = 1;
@@ -12065,28 +12297,38 @@ public class Game extends GameShell {
         int interfaceID = in.readU16LE();
         int zoom = in.readU16();
         int objID = in.readU16();
+        IfType iface = getInterface(interfaceID);
 
-        if (objID != 65535) {
+        if (iface == null) {
+            return;
+        }
+
+        if (objID == 65535) {
+            iface.modelType = IfType.MODEL_TYPE_NONE;
+        } else if (isKnown("item", objID, ObjType.count)) {
             ObjType type = ObjType.get(objID);
-            IfType iface = IfType.instances[interfaceID];
             iface.modelType = IfType.MODEL_TYPE_OBJ;
             iface.modelID = objID;
             iface.modelPitch = type.iconPitch;
             iface.modelYaw = type.iconYaw;
-            iface.modelZoom = (type.iconZoom * 100) / zoom;
-        } else {
-            IfType.instances[interfaceID].modelType = IfType.MODEL_TYPE_NONE;
+            iface.modelZoom = (type.iconZoom * 100) / Math.max(zoom, 1);
         }
     }
 
     private void readIfSetHide() {
         boolean hide = in.readU8() == 1;
         int interfaceID = in.readU16();
-        IfType.instances[interfaceID].hide = hide;
+        IfType iface = getInterface(interfaceID);
+        if (iface != null) {
+            iface.hide = hide;
+        }
     }
 
     private void readIfStopAnim() {
         int interfaceID = in.readU16LE();
+        if (getInterface(interfaceID) == null) {
+            return;
+        }
         resetInterfaceAnimation(interfaceID);
         if (chatInterfaceID != -1) {
             chatInterfaceID = -1;
@@ -12106,13 +12348,11 @@ public class Game extends GameShell {
     private void readIfSetText() {
         String text = in.readString();
         int interfaceID = in.readU16A();
-        if ((interfaceID >= 0) && (interfaceID < IfType.instances.length)) {
-            IfType iface = IfType.instances[interfaceID];
-            if (iface != null) {
-                iface.text = text;
-                if (iface.parentID == tabInterfaceID[selectedTab]) {
-                    redrawSidebar = true;
-                }
+        IfType iface = getInterface(interfaceID);
+        if (iface != null) {
+            iface.text = text;
+            if (iface.parentID == tabInterfaceID[selectedTab]) {
+                redrawSidebar = true;
             }
         }
     }
@@ -12135,8 +12375,11 @@ public class Game extends GameShell {
     private void readIfSetModel() {
         int interfaceID = in.readU16LEA();
         int modelID = in.readU16();
-        IfType.instances[interfaceID].modelType = IfType.MODEL_TYPE_NORMAL;
-        IfType.instances[interfaceID].modelID = modelID;
+        IfType iface = getInterface(interfaceID);
+        if ((iface != null) && isKnown("model", modelID, Model.headers.length)) {
+            iface.modelType = IfType.MODEL_TYPE_NORMAL;
+            iface.modelID = modelID;
+        }
     }
 
     private void readIfSetColor() {
@@ -12145,13 +12388,21 @@ public class Game extends GameShell {
         int r = (rgb555 >> 10) & 0x1f;
         int g = (rgb555 >> 5) & 0x1f;
         int b = rgb555 & 0x1f;
-        IfType.instances[interfaceID].color = (r << 19) + (g << 11) + (b << 3);
+        IfType iface = getInterface(interfaceID);
+        if (iface != null) {
+            iface.color = (r << 19) + (g << 11) + (b << 3);
+        }
     }
 
     private void readUpdateInvFull() {
         redrawSidebar = true;
         int interfaceID = in.readU16();
-        IfType iface = IfType.instances[interfaceID];
+        IfType iface = getInventory(interfaceID);
+
+        if (iface == null) {
+            return;
+        }
+
         int lastSlot = in.readU16();
 
         for (int slot = 0; slot < lastSlot; slot++) {
@@ -12164,7 +12415,7 @@ public class Game extends GameShell {
             if (slot >= iface.inventorySlotObjID.length) {
                 in.readU16LEA();
             } else {
-                iface.inventorySlotObjID[slot] = in.readU16LEA();
+                iface.inventorySlotObjID[slot] = toSlotObjID(in.readU16LEA());
                 iface.inventorySlotObjCount[slot] = objCount;
             }
         }
@@ -12181,9 +12432,12 @@ public class Game extends GameShell {
         int interfaceID = in.readU16();
         int pitch = in.readU16();
         int yaw = in.readU16LEA();
-        IfType.instances[interfaceID].modelPitch = pitch;
-        IfType.instances[interfaceID].modelYaw = yaw;
-        IfType.instances[interfaceID].modelZoom = zoom;
+        IfType iface = getInterface(interfaceID);
+        if (iface != null) {
+            iface.modelPitch = pitch & 0x7ff; // a full turn is 2048
+            iface.modelYaw = yaw & 0x7ff;
+            iface.modelZoom = zoom;
+        }
     }
 
     private void openChatInput(int type) {
@@ -12213,6 +12467,9 @@ public class Game extends GameShell {
 
     private void readViewportInterface() {
         int interfaceID = in.readU16();
+        if (getInterface(interfaceID) == null) {
+            return;
+        }
         resetInterfaceAnimation(interfaceID);
         openViewportInterface(interfaceID);
     }
@@ -12220,6 +12477,11 @@ public class Game extends GameShell {
     private void readVarpLarge() {
         int varpID = in.readU16LE();
         int value = in.read32RME();
+
+        if (!isKnown("setting", varpID, varps.length)) {
+            return;
+        }
+
         varCache[varpID] = value;
 
         if (varps[varpID] != value) {
@@ -12235,6 +12497,11 @@ public class Game extends GameShell {
     private void readVarpSmall() {
         int varpID = in.readU16LE();
         byte value = in.read8();
+
+        if (!isKnown("setting", varpID, varps.length)) {
+            return;
+        }
+
         varCache[varpID] = value;
 
         if (varps[varpID] != value) {
@@ -12250,7 +12517,10 @@ public class Game extends GameShell {
     private void readIfSetAnim() {
         int interfaceID = in.readU16();
         int seqID = in.read16();
-        IfType iface = IfType.instances[interfaceID];
+        IfType iface = getInterface(interfaceID);
+        if ((iface == null) || ((seqID != -1) && !isKnown("animation", seqID, SeqType.count))) {
+            return;
+        }
         iface.seqID = seqID;
         if (seqID == -1) {
             iface.seqFrame = 0;
@@ -12261,7 +12531,11 @@ public class Game extends GameShell {
     private void readUpdateInvPartial() {
         redrawSidebar = true;
         int interfaceID = in.readU16();
-        IfType iface = IfType.instances[interfaceID];
+        IfType iface = getInventory(interfaceID);
+
+        if (iface == null) {
+            return;
+        }
 
         while (in.position < packetSize) {
             int slot = in.readUSmart();
@@ -12271,20 +12545,27 @@ public class Game extends GameShell {
                 objCount = in.read32();
             }
             if ((slot >= 0) && (slot < iface.inventorySlotObjID.length)) {
-                iface.inventorySlotObjID[slot] = objID;
+                iface.inventorySlotObjID[slot] = toSlotObjID(objID);
                 iface.inventorySlotObjCount[slot] = objCount;
             }
         }
     }
 
     private void readTabSelected() {
-        selectedTab = in.readU8C();
+        int tab = in.readU8C();
+        if (!isKnown("tab", tab, tabInterfaceID.length)) {
+            return;
+        }
+        selectedTab = tab;
         redrawSidebar = true;
         redrawSideicons = true;
     }
 
     private void readIfChat() {
         int interfaceID = in.readU16LE();
+        if (getInterface(interfaceID) == null) {
+            return;
+        }
         resetInterfaceAnimation(interfaceID);
         if (sidebarInterfaceID != -1) {
             sidebarInterfaceID = -1;
@@ -12297,8 +12578,29 @@ public class Game extends GameShell {
         pressedContinueOption = false;
     }
 
+    /**
+     * Draws the game again part of the way between two ticks, in HD mode.
+     */
+    @Override
+    public void drawBetweenTicks() {
+        if (!ingame || (sceneState != 2) || errorStarted || errorLoading) {
+            return;
+        }
+        betweenTicks = true;
+        try {
+            play(this::drawScene);
+        } finally {
+            betweenTicks = false;
+        }
+    }
+
     public void drawScene() {
-        sceneCycle++;
+        occupiedCycle++;
+
+        if (!betweenTicks) {
+            sceneCycle++;
+        }
+
         pushPlayers(true);
         pushNPCs(true);
         pushPlayers(false);
@@ -12306,7 +12608,7 @@ public class Game extends GameShell {
         pushProjectiles();
         pushSpotanims();
 
-        if (!cutscene) {
+        if (!cutscene && !betweenTicks) {
             int pitch = orbitCameraPitch;
 
             if ((cameraPitchClamp / 256) > pitch) {
@@ -12318,7 +12620,7 @@ public class Game extends GameShell {
             }
 
             int yaw = (orbitCameraYaw + cameraAnticheatAngle) & 0x7ff;
-            orbitCamera(600 + (pitch * 3), pitch, orbitCameraX, getHeightmapY(currentLevel, localPlayer.x, localPlayer.z) - 50, yaw, orbitCameraZ);
+            orbitCamera(cameraDistance(pitch, cameraZoom), pitch, orbitCameraX, getHeightmapY(currentLevel, localPlayer.x, localPlayer.z) - 50, yaw, orbitCameraZ);
         }
 
         int topLevel;
@@ -12335,16 +12637,24 @@ public class Game extends GameShell {
         int cameraPitch = this.cameraPitch;
         int cameraYaw = this.cameraYaw;
 
-        applyCameraAdjustments();
-
         int cycle = Draw3D.cycle;
-        Model.checkHover = true;
-        Model.pickedCount = 0;
-        Model.mouseX = super.mouseX - 4;
-        Model.mouseY = super.mouseY - 4;
-        Draw2D.clear();
+        Model.checkHover = !betweenTicks;
 
-        scene.draw(this.cameraX, this.cameraZ, this.cameraYaw, this.cameraY, topLevel, this.cameraPitch);
+        if (!betweenTicks) {
+            Model.pickedCount = 0;
+            Model.mouseX = super.mouseX - 4;
+            Model.mouseY = super.mouseY - 4;
+        }
+
+        if (isHd()) {
+            placeHdCamera();
+            drawHdScene(topLevel);
+        } else {
+            applyCameraAdjustments();
+            Draw2D.clear();
+            scene.draw(this.cameraX, this.cameraZ, this.cameraYaw, this.cameraY, topLevel, this.cameraPitch);
+        }
+
         scene.clearTemporaryLocs();
 
         draw2DEntityElements();
@@ -12359,7 +12669,9 @@ public class Game extends GameShell {
         updateChatOverride();
 
         if (!menuVisible) {
-            handleInput();
+            if (!betweenTicks) {
+                handleInput();
+            }
             drawTooltip();
         } else if (menuArea == 0) {
             drawMenu();
@@ -12369,7 +12681,7 @@ public class Game extends GameShell {
         drawDebug();
         drawSystemUpdateTimer();
 
-        blit(areaViewport, 4, 4);
+        blitViewport();
 
         this.cameraX = cameraX;
         this.cameraY = cameraY;
@@ -12378,13 +12690,146 @@ public class Game extends GameShell {
         this.cameraYaw = cameraYaw;
     }
 
+    /**
+     * Shows the viewport as it is now. In HD mode the world is not part of it, but behind it: the way it
+     * was last drawn.
+     */
+    private void blitViewport() {
+        if (isHd() && (hdScenes[0].cornerCount() > 0)) {
+            blitOverScene(areaViewport, 4, 4, hdScenes[0]);
+        } else {
+            blit(areaViewport, 4, 4);
+        }
+    }
+
+    /**
+     * Records the world as seen from the exact camera, for the graphics card to draw, and clears the
+     * viewport for what goes over it.
+     */
+    private void drawHdScene(int topLevel) {
+        HdScene hd = hdScenes[1];
+        hdScenes[1] = hdScenes[0];
+        hdScenes[0] = hd;
+
+        if (!lowmem) {
+            for (int texture : SCROLLING_TEXTURES) {
+                Image8 image = Draw3D.textures[texture];
+                if (image != null) {
+                    // Two rows of pixels per tick, as in updateTexture.
+                    hd.scrollTexture(texture, (2 * (loopCycle + tickFraction)) / image.height);
+                }
+            }
+        }
+
+        // The tile that was clicked on is for the next tick to find.
+        boolean takingInput = Scene.takingInput;
+        if (betweenTicks) {
+            Scene.takingInput = false;
+        }
+
+        Draw2D.clearTransparent();
+        hd.begin(exactCameraX - cameraX, exactCameraY - cameraY, exactCameraZ - cameraZ, exactCameraPitch, exactCameraYaw);
+        try {
+            scene.draw(cameraX, cameraZ, cameraYaw, cameraY, topLevel, cameraPitch);
+        } finally {
+            hd.end();
+        }
+
+        if (betweenTicks) {
+            Scene.takingInput = takingInput;
+        }
+    }
+
+    /**
+     * Places the camera on its way from the last tick to this one: the exact position for drawing, and
+     * a whole one for working out what is in view and under the mouse. When nothing moves, the whole one
+     * is the same as in LD mode, so that the mouse finds the same things.
+     */
+    private void placeHdCamera() {
+        double fraction = (previousCameraCycle == loopCycle) ? tickFraction : 1;
+
+        if (cutscene) {
+            exactCameraX = Between.position(previousCameraX, cameraX, fraction);
+            exactCameraY = Between.position(previousCameraY, cameraY, fraction);
+            exactCameraZ = Between.position(previousCameraZ, cameraZ, fraction);
+            exactCameraPitch = Between.value(previousCameraPitch, cameraPitch, fraction);
+            exactCameraYaw = Between.angle(previousCameraYaw, cameraYaw, fraction);
+            cameraX = (int) Math.round(exactCameraX);
+            cameraY = (int) Math.round(exactCameraY);
+            cameraZ = (int) Math.round(exactCameraZ);
+            cameraPitch = (int) Math.round(exactCameraPitch);
+            cameraYaw = (int) Math.round(exactCameraYaw) & 0x7ff;
+        } else {
+            double pitch = Between.value(previousOrbitPitch, orbitCameraPitch, fraction);
+            // LD mode cuts off the fraction of the clamp. Half a unit less makes the nearest whole number
+            // the same one.
+            pitch = Math.max(pitch, (Between.value(previousPitchClamp, cameraPitchClamp, fraction) / 256) - 0.5);
+            if (cameraModifierEnabled[4]) {
+                pitch = Math.max(pitch, cameraModifierWobbleScale[4] + 128);
+            }
+            double yaw = Between.angle(previousOrbitYaw, orbitCameraYaw, fraction) + cameraAnticheatAngle;
+            double zoom = Between.value(previousZoom, cameraZoom, fraction);
+            double targetX = Between.position(previousOrbitX, orbitCameraX, fraction);
+            double targetZ = Between.position(previousOrbitZ, orbitCameraZ, fraction);
+            double playerX = localPlayer.drawX(tickFraction);
+            double playerZ = localPlayer.drawZ(tickFraction);
+
+            double distance = exactCameraDistance(pitch, zoom);
+            double level = distance * Math.cos(pitch * (Math.PI / 1024));
+            exactCameraX = targetX + (level * Math.sin(yaw * (Math.PI / 1024)));
+            exactCameraY = getExactHeight(currentLevel, playerX, playerZ) - 50 - (distance * Math.sin(pitch * (Math.PI / 1024)));
+            exactCameraZ = targetZ - (level * Math.cos(yaw * (Math.PI / 1024)));
+            exactCameraPitch = pitch;
+            exactCameraYaw = yaw;
+
+            int wholePitch = (int) Math.round(pitch);
+            orbitCamera(cameraDistance(wholePitch, zoom), wholePitch,
+                (int) Math.round(targetX),
+                getHeightmapY(currentLevel, (int) Math.round(playerX), (int) Math.round(playerZ)) - 50,
+                (int) Math.round(yaw) & 0x7ff,
+                (int) Math.round(targetZ));
+        }
+
+        // The shaking is different each time it is worked out, so do that once per tick.
+        if (!betweenTicks) {
+            for (int type = 0; type < 5; type++) {
+                previousCameraShake[type] = cameraShake[type];
+                cameraShake[type] = cameraModifierEnabled[type] ? cameraAdjustment(type) : 0;
+            }
+        }
+        double shakeX = Between.value(previousCameraShake[0], cameraShake[0], fraction);
+        double shakeY = Between.value(previousCameraShake[1], cameraShake[1], fraction);
+        double shakeZ = Between.value(previousCameraShake[2], cameraShake[2], fraction);
+        double shakeYaw = Between.value(previousCameraShake[3], cameraShake[3], fraction);
+        double shakePitch = Between.value(previousCameraShake[4], cameraShake[4], fraction);
+
+        exactCameraX += shakeX;
+        exactCameraY += shakeY;
+        exactCameraZ += shakeZ;
+        exactCameraYaw += shakeYaw;
+        exactCameraPitch = Math.clamp(exactCameraPitch + shakePitch, 128, 383);
+
+        cameraX += (int) Math.round(shakeX);
+        cameraY += (int) Math.round(shakeY);
+        cameraZ += (int) Math.round(shakeZ);
+        cameraYaw = (cameraYaw + (int) Math.round(shakeYaw)) & 0x7ff;
+        cameraPitch = Math.clamp(cameraPitch + (int) Math.round(shakePitch), 128, 383);
+    }
+
+    /**
+     * How far one of the camera modifiers moves the camera at this moment. Partly random.
+     */
+    private int cameraAdjustment(int type) {
+        return (int) (((Math.random() * (double) ((cameraModifierJitter[type] * 2) + 1)) - (double) cameraModifierJitter[type]) + (Math.sin((double) cameraModifierCycle[type] * ((double) cameraModifierWobbleSpeed[type] / 100D)) * (double) cameraModifierWobbleScale[type]));
+    }
+
     private void applyCameraAdjustments() {
         for (int type = 0; type < 5; type++) {
             if (!cameraModifierEnabled[type]) {
                 continue;
             }
 
-            int adjustment = (int) (((Math.random() * (double) ((cameraModifierJitter[type] * 2) + 1)) - (double) cameraModifierJitter[type]) + (Math.sin((double) cameraModifierCycle[type] * ((double) cameraModifierWobbleSpeed[type] / 100D)) * (double) cameraModifierWobbleScale[type]));
+            int adjustment = cameraAdjustment(type);
 
             switch (type) {
                 case 0 -> this.cameraX += adjustment;

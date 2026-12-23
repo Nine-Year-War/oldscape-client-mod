@@ -1,9 +1,49 @@
+import java.util.Arrays;
+
 public class PlayerEntity extends PathingEntity {
 
-    public static LruCache<Long, Model> modelCache = new LruCache<>(260);
+    /**
+     * Everything that a player's model is made from. The original client squeezed it into one number, and
+     * players in different clothes that got the same number were drawn the same.
+     *
+     * @param values the parts of {@link #appearances}, with what an animation puts in the hands, then
+     *               {@link #colors} and {@link #gender}.
+     */
+    public record Look(int[] values) {
+
+        private static final int RIGHT_HAND = 5;
+        private static final int LEFT_HAND = 3;
+
+        Look withHands(int right, int left) {
+            int[] changed = values.clone();
+            if (right >= 0) {
+                changed[RIGHT_HAND] = right;
+            }
+            if (left >= 0) {
+                changed[LEFT_HAND] = left;
+            }
+            return new Look(changed);
+        }
+
+        @Override
+        public boolean equals(Object other) {
+            return (other instanceof Look look) && Arrays.equals(values, look.values);
+        }
+
+        @Override
+        public int hashCode() {
+            return Arrays.hashCode(values);
+        }
+
+    }
+
+    public static LruCache<Look, Model> modelCache = new LruCache<>(260);
     public final int[] colors = new int[5];
     public final int[] appearances = new int[12];
-    public long modelUID = -1L;
+    /**
+     * The last one that was drawn, for as long as the models for a new one are missing.
+     */
+    private Look drawnLook;
     public NPCType transmogrify;
     public boolean lowmem = false;
     public int team;
@@ -19,7 +59,7 @@ public class PlayerEntity extends PathingEntity {
     public int locOffsetY;
     public int locOffsetZ;
     public Model locModel;
-    public long appearanceHashcode;
+    private Look look;
     public int minSceneTileX;
     public int minSceneTileZ;
     public int maxSceneTileX;
@@ -59,8 +99,8 @@ public class PlayerEntity extends PathingEntity {
                 spotModel2.applyTransform(spot.seq.transformIDs[super.spotanimFrame]);
                 spotModel2.labelFaces = null;
                 spotModel2.labelVertices = null;
-                if ((spot.scaleXY != 128) || (spot.scaleZ != 128)) {
-                    spotModel2.scale(spot.scaleXY, spot.scaleXY, spot.scaleZ);
+                if ((spot.scaleXZ != 128) || (spot.scaleY != 128)) {
+                    spotModel2.scale(spot.scaleXZ, spot.scaleXZ, spot.scaleY);
                 }
                 spotModel2.calculateNormals(64 + spot.lightAmbient, 850 + spot.lightAttenuation, -30, -50, -30, true);
                 model = new Model(2, -819, new Model[]{model, spotModel2});
@@ -127,11 +167,23 @@ public class PlayerEntity extends PathingEntity {
             appearances[part] = (msb << 8) + lsb;
 
             if ((part == 0) && (appearances[0] == 65535)) {
-                transmogrify = NPCType.get(in.readU16());
+                int npcID = in.readU16();
+
+                if (Game.isKnown("NPC", npcID, NPCType.count)) {
+                    transmogrify = NPCType.get(npcID);
+                } else {
+                    appearances[0] = 0;
+                }
                 break;
             }
 
-            if ((appearances[part] >= 512) && ((appearances[part] - 512) < ObjType.count)) {
+            if ((appearances[part] >= 512) && !Game.isKnown("item to wear", appearances[part] - 512, ObjType.count)) {
+                appearances[part] = 0;
+            } else if ((appearances[part] >= 256) && (appearances[part] < 512) && !Game.isKnown("part of the body", appearances[part] - 256, IdkType.count)) {
+                appearances[part] = 0;
+            }
+
+            if (appearances[part] >= 512) {
                 int team = ObjType.get(appearances[part] - 512).team;
 
                 if (team != 0) {
@@ -150,63 +202,22 @@ public class PlayerEntity extends PathingEntity {
             colors[part] = color;
         }
 
-        super.seqStandID = in.readU16();
-        if (super.seqStandID == 65535) {
-            super.seqStandID = -1;
-        }
-        super.seqTurnID = in.readU16();
-        if (super.seqTurnID == 65535) {
-            super.seqTurnID = -1;
-        }
-        super.seqWalkID = in.readU16();
-        if (super.seqWalkID == 65535) {
-            super.seqWalkID = -1;
-        }
-        super.seqTurnAroundID = in.readU16();
-        if (super.seqTurnAroundID == 65535) {
-            super.seqTurnAroundID = -1;
-        }
-        super.seqTurnLeftID = in.readU16();
-        if (super.seqTurnLeftID == 65535) {
-            super.seqTurnLeftID = -1;
-        }
-        super.seqTurnRightID = in.readU16();
-        if (super.seqTurnRightID == 65535) {
-            super.seqTurnRightID = -1;
-        }
-        super.seqRunID = in.readU16();
-        if (super.seqRunID == 65535) {
-            super.seqRunID = -1;
-        }
+        super.seqStandID = Game.toSeqID(in.readU16());
+        super.seqTurnID = Game.toSeqID(in.readU16());
+        super.seqWalkID = Game.toSeqID(in.readU16());
+        super.seqTurnAroundID = Game.toSeqID(in.readU16());
+        super.seqTurnLeftID = Game.toSeqID(in.readU16());
+        super.seqTurnRightID = Game.toSeqID(in.readU16());
+        super.seqRunID = Game.toSeqID(in.readU16());
         name = StringUtil.formatName(StringUtil.fromBase37(in.read64()));
         combatLevel = in.readU8();
         skillLevel = in.readU16();
         visible = true;
 
-        appearanceHashcode = 0L;
-
-        for (int part = 0; part < 12; part++) {
-            appearanceHashcode <<= 4;
-            if (appearances[part] >= 256) {
-                appearanceHashcode += appearances[part] - 256;
-            }
-        }
-
-        if (appearances[0] >= 256) {
-            appearanceHashcode += (appearances[0] - 256) >> 4;
-        }
-
-        if (appearances[1] >= 256) {
-            appearanceHashcode += (appearances[1] - 256) >> 8;
-        }
-
-        for (int part = 0; part < 5; part++) {
-            appearanceHashcode <<= 3;
-            appearanceHashcode += colors[part];
-        }
-
-        appearanceHashcode <<= 1;
-        appearanceHashcode += gender;
+        int[] values = Arrays.copyOf(appearances, appearances.length + colors.length + 1);
+        System.arraycopy(colors, 0, values, appearances.length, colors.length);
+        values[values.length - 1] = gender;
+        look = new Look(values);
     }
 
     public Model getSequencedModel() {
@@ -220,7 +231,7 @@ public class PlayerEntity extends PathingEntity {
             return transmogrify.getSequencedModel(-1, transformID, null);
         }
 
-        long hashCode = this.appearanceHashcode;
+        Look look = this.look;
         int primaryTransformID = -1;
         int secondaryTransformID = -1;
         int rightHandValue = -1;
@@ -236,18 +247,20 @@ public class PlayerEntity extends PathingEntity {
 
             if (type.rightHandOverride >= 0) {
                 rightHandValue = type.rightHandOverride;
-                hashCode += ((long) rightHandValue - appearances[5]) << 8;
             }
 
             if (type.leftHandOverride >= 0) {
                 leftHandValue = type.leftHandOverride;
-                hashCode += ((long) leftHandValue - appearances[3]) << 16;
+            }
+
+            if ((rightHandValue >= 0) || (leftHandValue >= 0)) {
+                look = look.withHands(rightHandValue, leftHandValue);
             }
         } else if (super.secondarySeqID >= 0) {
             primaryTransformID = SeqType.instances[super.secondarySeqID].transformIDs[super.secondarySeqFrame];
         }
 
-        Model model = modelCache.get(hashCode);
+        Model model = modelCache.get(look);
 
         if (model == null) {
             boolean invalid = false;
@@ -273,8 +286,8 @@ public class PlayerEntity extends PathingEntity {
             }
 
             if (invalid) {
-                if (modelUID != -1L) {
-                    model = modelCache.get(modelUID);
+                if (drawnLook != null) {
+                    model = modelCache.get(drawnLook);
                 }
                 if (model == null) {
                     return null;
@@ -324,8 +337,8 @@ public class PlayerEntity extends PathingEntity {
             }
             model.createLabelReferences();
             model.calculateNormals(64, 850, -30, -50, -30, true);
-            modelCache.put(hashCode, model);
-            modelUID = hashCode;
+            modelCache.put(look, model);
+            drawnLook = look;
         }
 
         if (lowmem) {

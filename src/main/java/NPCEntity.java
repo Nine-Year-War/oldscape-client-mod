@@ -53,8 +53,8 @@ public class NPCEntity extends PathingEntity {
                 model1.labelFaces = null;
                 model1.labelVertices = null;
 
-                if ((spotanim.scaleXY != 128) || (spotanim.scaleZ != 128)) {
-                    model1.scale(spotanim.scaleXY, spotanim.scaleXY, spotanim.scaleZ);
+                if ((spotanim.scaleXZ != 128) || (spotanim.scaleY != 128)) {
+                    model1.scale(spotanim.scaleXZ, spotanim.scaleXZ, spotanim.scaleY);
                 }
 
                 model1.calculateNormals(64 + spotanim.lightAmbient, 850 + spotanim.lightAttenuation, -30, -50, -30, true);

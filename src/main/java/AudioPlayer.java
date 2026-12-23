@@ -19,6 +19,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.TimeUnit;
+import java.util.function.LongSupplier;
 
 /**
  * Plays the game's sound effects (WAV files made by {@link SoundTrack}) and music (MIDI files from
@@ -26,8 +27,8 @@ import java.util.concurrent.TimeUnit;
  *
  * <p>All methods return immediately: device work runs in order on two background threads, one for
  * sound effects and one for music, since opening audio lines and the MIDI synthesizer can take a
- * noticeable time, and a song fading out must not hold up sound effects. If the machine has no
- * usable audio device, the failure is logged once and that kind of audio is skipped from then on.
+ * noticeable time, and a song fading out must not hold up sound effects. While a device does not
+ * work, that is logged once and it is tried again every ten seconds at most (see {@link Outage}).
  *
  * <p>Volumes are in hundredths of a decibel, as the game's settings use them: 0 is full volume,
  * -400 is 4 dB quieter, and so on.
@@ -49,17 +50,79 @@ public final class AudioPlayer {
     private final ExecutorService musicWorker = Executors.newSingleThreadExecutor(
         Thread.ofPlatform().name("audio-music").daemon().factory());
 
+    /**
+     * Where the sound comes out. Tests bring their own.
+     */
+    interface Devices {
+
+        default Clip clip() throws LineUnavailableException {
+            return AudioSystem.getClip();
+        }
+
+        default Synthesizer synthesizer() throws MidiUnavailableException {
+            return MidiSystem.getSynthesizer();
+        }
+
+    }
+
+    /**
+     * Whether a device works. It can be busy for a moment, or not be there at all; then not every sound
+     * needs to try it, and the log does not need to hear about it every time.
+     */
+    private static final class Outage {
+
+        private static final long RETRY_NANOS = 10_000_000_000L;
+
+        private final LongSupplier clock;
+        private boolean failing;
+        private long failedAt;
+
+        private Outage(LongSupplier clock) {
+            this.clock = clock;
+        }
+
+        boolean isOver() {
+            return !failing || ((clock.getAsLong() - failedAt) >= RETRY_NANOS);
+        }
+
+        void fail(String message, Exception cause) {
+            if (!failing) {
+                Log.warn(message, cause);
+            }
+            failing = true;
+            failedAt = clock.getAsLong();
+        }
+
+        void works() {
+            failing = false;
+        }
+
+    }
+
+    private final Devices devices;
+
     // Touched only on the sound worker.
-    private boolean soundUnavailable;
+    private final Outage soundOutage;
     private byte[] lastSound;
     private int soundVolume;
 
     // Touched only on the music worker.
-    private boolean musicUnavailable;
+    private final Outage musicOutage;
     private Sequencer sequencer;
     private Synthesizer synthesizer;
     private MidiVolumeReceiver musicOutput;
     private int musicVolume;
+
+    public AudioPlayer() {
+        this(new Devices() {
+        }, System::nanoTime);
+    }
+
+    AudioPlayer(Devices devices, LongSupplier clock) {
+        this.devices = devices;
+        soundOutage = new Outage(clock);
+        musicOutage = new Outage(clock);
+    }
 
     /**
      * Plays a WAV file. The bytes are copied, so the caller may reuse its buffer straight away.
@@ -156,13 +219,19 @@ public final class AudioPlayer {
 
     // ---- sound effects -------------------------------------------------------------------------
 
-    private void startClip(byte[] wav) {
-        if (soundUnavailable) {
+    void startClip(byte[] wav) {
+        if (!soundOutage.isOver()) {
+            return;
+        }
+        Clip clip;
+        try {
+            clip = devices.clip();
+        } catch (LineUnavailableException | IllegalArgumentException | SecurityException e) {
+            soundOutage.fail("No audio output available; no sound effects for now", e);
             return;
         }
         byte[] scaled = scaleUnsigned8BitWav(wav, gain(soundVolume));
         try (AudioInputStream stream = AudioSystem.getAudioInputStream(new ByteArrayInputStream(scaled))) {
-            Clip clip = AudioSystem.getClip();
             clip.addLineListener(event -> {
                 if (event.getType() == LineEvent.Type.STOP) {
                     event.getLine().close();
@@ -170,11 +239,13 @@ public final class AudioPlayer {
             });
             clip.open(stream);
             clip.start();
-        } catch (LineUnavailableException | IllegalArgumentException | SecurityException e) {
-            soundUnavailable = true;
-            Log.warn("No audio output available; sound effects are off", e);
-        } catch (UnsupportedAudioFileException | IOException e) {
-            Log.warn("Could not play a sound effect", e);
+            soundOutage.works();
+        } catch (LineUnavailableException | SecurityException e) {
+            clip.close();
+            soundOutage.fail("The audio output is not available; no sound effects for now", e);
+        } catch (UnsupportedAudioFileException | IOException | IllegalArgumentException e) {
+            clip.close();
+            Log.warnOnce("Could not play a sound effect: " + e);
         }
     }
 
@@ -196,7 +267,7 @@ public final class AudioPlayer {
 
     // ---- music ---------------------------------------------------------------------------------
 
-    private void startSong(byte[] midi, boolean fade) {
+    void startSong(byte[] midi, boolean fade) {
         if (!openMusic()) {
             return;
         }
@@ -243,24 +314,29 @@ public final class AudioPlayer {
         if (sequencer != null) {
             return true;
         }
-        if (musicUnavailable) {
+        if (!musicOutage.isOver()) {
             return false;
         }
         try {
-            synthesizer = MidiSystem.getSynthesizer();
+            synthesizer = devices.synthesizer();
             synthesizer.open();
             sequencer = MidiSystem.getSequencer(false);
             sequencer.open();
             musicOutput = new MidiVolumeReceiver(synthesizer.getReceiver());
             sequencer.getTransmitter().setReceiver(musicOutput);
+            musicOutage.works();
             return true;
         } catch (MidiUnavailableException | IllegalArgumentException | SecurityException e) {
-            musicUnavailable = true;
-            sequencer = null;
+            if (sequencer != null) {
+                sequencer.close();
+                sequencer = null;
+            }
             if (synthesizer != null) {
                 synthesizer.close();
+                synthesizer = null;
             }
-            Log.warn("No MIDI synthesizer available; music is off", e);
+            musicOutput = null;
+            musicOutage.fail("No MIDI synthesizer available; no music for now", e);
             return false;
         }
     }

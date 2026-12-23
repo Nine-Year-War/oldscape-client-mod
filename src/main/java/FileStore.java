@@ -1,9 +1,13 @@
 import java.io.IOException;
 import java.io.RandomAccessFile;
 
+/**
+ * One of the five parts of the cache. Each has an index of its own, but they all keep their contents in the
+ * same file, so everything here holds the lock on that file.
+ */
 public class FileStore {
 
-    public static final byte[] buf = new byte[520];
+    private final byte[] buf = new byte[520];
     public final RandomAccessFile dat;
     public final RandomAccessFile idx;
     public final int store;
@@ -17,11 +21,19 @@ public class FileStore {
         this.maxFileSize = maxFileSize;
     }
 
-    public synchronized long getFileCount() throws IOException {
-        return idx.length() / 6L;
+    public long getFileCount() throws IOException {
+        synchronized (dat) {
+            return idx.length() / 6L;
+        }
     }
 
-    public synchronized byte[] read(int file) {
+    public byte[] read(int file) {
+        synchronized (dat) {
+            return readLocked(file);
+        }
+    }
+
+    private byte[] readLocked(int file) {
         try {
             idx.seek(file * 6L);
 
@@ -81,14 +93,16 @@ public class FileStore {
         }
     }
 
-    public synchronized void write(byte[] src, int file, int size) {
-        boolean written = write(src, file, size, true);
-        if (!written) {
-            write(src, file, size, false);
+    public void write(byte[] src, int file, int size) {
+        synchronized (dat) {
+            boolean written = write(src, file, size, true);
+            if (!written) {
+                write(src, file, size, false);
+            }
         }
     }
 
-    public synchronized boolean write(byte[] data, int file, int size, boolean overwrite) {
+    private boolean write(byte[] data, int file, int size, boolean overwrite) {
         try {
             int sector;
 

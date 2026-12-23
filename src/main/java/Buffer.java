@@ -267,7 +267,7 @@ public class Buffer extends DoublyLinkedList.Node {
                 break;
             }
         }
-        return new String(data, start, position - start - 1);
+        return new String(data, start, position - start - 1, StandardCharsets.ISO_8859_1);
     }
 
     public void read(byte[] dst, int off, int len) {

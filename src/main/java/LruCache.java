@@ -24,10 +24,6 @@ public final class LruCache<K, V> extends LinkedHashMap<K, V> {
         this.capacity = capacity;
     }
 
-    public int maxSize() {
-        return capacity;
-    }
-
     @Override
     protected boolean removeEldestEntry(Map.Entry<K, V> eldest) {
         return size() > capacity;

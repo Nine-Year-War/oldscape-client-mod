@@ -137,22 +137,34 @@ public class Scene {
     public static int activeGroundOccluderCount;
     public static int tilesCulled;
     public static DoublyLinkedList drawTileQueue = new DoublyLinkedList();
-    public static boolean[][][][] visibilityMatrix = new boolean[8][32][51][51];
-    public static boolean[][] visibilityMap;
-    public static int viewportCenterX;
-    public static int viewportCenterY;
-    public static int viewportLeft;
-    public static int viewportTop;
-    public static int viewportRight;
-    public static int viewportBottom;
+    /**
+     * How many tiles away from the camera the scene is drawn.
+     */
+    private static final int DRAW_DISTANCE = 25;
+    /**
+     * Tiles whose nearest edge is deeper than this are not drawn. Together with the one tile margin in
+     * {@link #tileOnScreen} this is where the original's precomputed table ended.
+     */
+    private static final int FAR = 4000;
+    private static int viewportWidth;
+    private static int viewportHeight;
+    private static int boundsTop;
+    private static int boundsBottom;
+    /**
+     * How far the contents of the tile being tested may stick out past its edges.
+     */
+    private static int boundsReach;
+    /**
+     * The six sides of the visible space, each as {x, y, z, distance}: a point relative to the camera
+     * is inside if x, y and z times its position plus the distance is not negative.
+     */
+    private static final float[][] viewPlanes = new float[6][4];
 
     public static void unload() {
         locBuffer = null;
         levelOccluderCount = null;
         levelOccluders = null;
         drawTileQueue = null;
-        visibilityMatrix = null;
-        visibilityMap = null;
     }
 
     public static void addOccluder(int level, int minX, int minY, int minZ, int maxX, int maxY, int maxZ, int type) {
@@ -172,99 +184,58 @@ public class Scene {
     }
 
     public static void init(int viewportWidth, int viewportHeight) {
-        viewportLeft = 0;
-        viewportTop = 0;
-        Scene.viewportRight = viewportWidth;
-        Scene.viewportBottom = viewportHeight;
-        viewportCenterX = viewportWidth / 2;
-        viewportCenterY = viewportHeight / 2;
-        initVisibilityMatrix();
+        Scene.viewportWidth = viewportWidth;
+        Scene.viewportHeight = viewportHeight;
     }
 
     /**
-     * Populates the {@link Scene#visibilityMatrix} lookup table which provides a rough approximation for relative tile
-     * visibility within a specific range of pitches and yaws.
+     * Works out {@link #viewPlanes} for the current camera angles.
+     *
+     * <p>A point (x, y, z) from the camera appears at depth d, at 512 * right / d pixels from the middle
+     * of the viewport horizontally and 512 * down / d vertically, where right, down and d are the sums
+     * below. Each side of the viewport is therefore a plane through the camera.
      */
-    private static void initVisibilityMatrix() {
-        int[] pitchDistance = new int[9];
-        for (int pitchLevel = 0; pitchLevel < 9; pitchLevel++) {
-            int angle = 128 + (pitchLevel * 32) + 15;
-            int distance = 600 + (angle * 3);
-            pitchDistance[pitchLevel] = (distance * Draw3D.sin[angle]) >> 16;
+    private static void updateViewPlanes() {
+        float sinPitch = sinEyePitch / 65536f;
+        float cosPitch = cosEyePitch / 65536f;
+        float sinYaw = sinEyeYaw / 65536f;
+        float cosYaw = cosEyeYaw / 65536f;
+
+        float[] right = {cosYaw, 0f, sinYaw};
+        float[] down = {sinYaw * sinPitch, cosPitch, -cosYaw * sinPitch};
+        float[] depth = {-sinYaw * cosPitch, sinPitch, cosYaw * cosPitch};
+        float halfWidth = (viewportWidth / 2f) / 512f;
+        float halfHeight = (viewportHeight / 2f) / 512f;
+
+        for (int axis = 0; axis < 3; axis++) {
+            viewPlanes[0][axis] = depth[axis];
+            viewPlanes[1][axis] = (depth[axis] * halfWidth) + right[axis];
+            viewPlanes[2][axis] = (depth[axis] * halfWidth) - right[axis];
+            viewPlanes[3][axis] = (depth[axis] * halfHeight) - down[axis];
+            viewPlanes[4][axis] = (depth[axis] * halfHeight) + down[axis];
+            viewPlanes[5][axis] = -depth[axis];
         }
-
-        boolean[][][][] matrix = new boolean[9][32][53][53];
-
-        for (int pitch = 128; pitch <= 384; pitch += 32) {
-            for (int yaw = 0; yaw < 2048; yaw += 64) {
-                sinEyePitch = Model.sin[pitch];
-                cosEyePitch = Model.cos[pitch];
-                sinEyeYaw = Model.sin[yaw];
-                cosEyeYaw = Model.cos[yaw];
-
-                int pitchLevel = (pitch - 128) / 32;
-                int yawLevel = yaw / 64;
-
-                for (int dx = -26; dx <= 26; dx++) {
-                    for (int dz = -26; dz <= 26; dz++) {
-                        int x = dx * 128;
-                        int z = dz * 128;
-                        boolean visible = false;
-                        for (int y = -500; y <= 800; y += 128) {
-                            if (testPoint(pitchDistance[pitchLevel] + y, z, x)) {
-                                visible = true;
-                                break;
-                            }
-                        }
-                        matrix[pitchLevel][yawLevel][dx + 25 + 1][dz + 25 + 1] = visible;
-                    }
-                }
-            }
-        }
-
-        // One final pass to extend the visibility map up to 1 tile in any direction.
-        for (int pitchLevel = 0; pitchLevel < 8; pitchLevel++) {
-            for (int yawLevel = 0; yawLevel < 32; yawLevel++) {
-                for (int x = -25; x < 25; x++) {
-                    for (int z = -25; z < 25; z++) {
-                        boolean visible = false;
-
-                        check_area:
-                        for (int dx = -1; dx <= 1; dx++) {
-                            for (int dz = -1; dz <= 1; dz++) {
-                                if (matrix[pitchLevel][yawLevel][x + dx + 25 + 1][z + dz + 25 + 1]) {
-                                    visible = true;
-                                } else if (matrix[pitchLevel][(yawLevel + 1) % 31][x + dx + 25 + 1][z + dz + 25 + 1]) {
-                                    visible = true;
-                                } else if (matrix[pitchLevel + 1][yawLevel][x + dx + 25 + 1][z + dz + 25 + 1]) {
-                                    visible = true;
-                                } else {
-                                    if (!matrix[pitchLevel + 1][(yawLevel + 1) % 31][x + dx + 25 + 1][z + dz + 25 + 1]) {
-                                        continue;
-                                    }
-                                    visible = true;
-                                }
-                                break check_area;
-                            }
-                        }
-                        Scene.visibilityMatrix[pitchLevel][yawLevel][x + 25][z + 25] = visible;
-                    }
-                }
-            }
-        }
+        viewPlanes[0][3] = -50f; // nothing is drawn nearer than this
+        viewPlanes[5][3] = FAR;
     }
 
-    public static boolean testPoint(int y, int z, int x) {
-        int px = ((z * sinEyeYaw) + (x * cosEyeYaw)) >> 16;
-        int tmp = ((z * cosEyeYaw) - (x * sinEyeYaw)) >> 16;
-        int pz = ((y * sinEyePitch) + (tmp * cosEyePitch)) >> 16;
-        int py = ((y * cosEyePitch) - (tmp * sinEyePitch)) >> 16;
-        if ((pz < 50) || (pz > 3500)) {
-            return false;
+    /**
+     * Whether any of a box may be on screen. Never wrong when it says no.
+     *
+     * @param sides how many of {@link #viewPlanes} to test: all six, or five to ignore the distance.
+     */
+    private static boolean boxOnScreen(int minX, int minY, int minZ, int maxX, int maxY, int maxZ, int sides) {
+        for (int i = 0; i < sides; i++) {
+            float[] plane = viewPlanes[i];
+            // The corner of the box that is furthest to the inside of this side.
+            float x = ((plane[0] > 0f) ? maxX : minX) - eyeX;
+            float y = ((plane[1] > 0f) ? maxY : minY) - eyeY;
+            float z = ((plane[2] > 0f) ? maxZ : minZ) - eyeZ;
+            if (((plane[0] * x) + (plane[1] * y) + (plane[2] * z) + plane[3]) < 0f) {
+                return false;
+            }
         }
-        int viewportX = viewportCenterX + ((px << 9) / pz);
-        int viewportY = viewportCenterY + ((py << 9) / pz);
-        return (viewportX >= viewportLeft) && (viewportX <= viewportRight) && (viewportY >= viewportTop) && (viewportY <= viewportBottom);
+        return true;
     }
 
     public final int maxLevel;
@@ -525,6 +496,27 @@ public class Scene {
         x1 /= 128;
         z1 /= 128;
         return add(entity, level, x0, z0, (x1 - x0) + 1, (z1 - z0) + 1, x, z, y, yaw, bitset, (byte) 0, true);
+    }
+
+    /**
+     * {@link #addTemporary} for HD mode, where entities are not limited to whole-number positions.
+     */
+    public boolean addMoving(Entity entity, int level, double x, double z, double y, int wholeY, double yaw, int bitset, boolean forwardPadding, int padding) {
+        int wholeX = (int) Math.round(x);
+        int wholeZ = (int) Math.round(z);
+        int wholeYaw = (int) Math.round(yaw);
+        int count = temporaryLocCount;
+
+        boolean added = addTemporary(entity, level, wholeX, wholeZ, wholeY, wholeYaw & 0x7ff, bitset, forwardPadding, padding);
+
+        if (temporaryLocCount > count) {
+            SceneLoc loc = temporaryLocs[count];
+            loc.fractionX = (float) (x - wholeX);
+            loc.fractionZ = (float) (z - wholeZ);
+            loc.fractionY = (float) (y - wholeY);
+            loc.fractionYaw = (float) (yaw - wholeYaw);
+        }
+        return added;
     }
 
     public boolean addTemporary(Entity entity, int level, int minTileX, int minTileZ, int maxTileX, int maxTileZ, int x, int z, int y, int yaw, int bitset) {
@@ -1100,32 +1092,20 @@ public class Scene {
         sinEyeYaw = Model.sin[eyeYaw];
         cosEyeYaw = Model.cos[eyeYaw];
 
-        visibilityMap = visibilityMatrix[(eyePitch - 128) / 32][eyeYaw / 64];
-
-        if (eyeX < 0) {
-            eyeX = 0;
-        } else if (eyeX >= (maxTileX * 128)) {
-            eyeX = (maxTileX * 128) - 1;
-        }
-        if (eyeZ < 0) {
-            eyeZ = 0;
-        } else if (eyeZ >= (maxTileZ * 128)) {
-            eyeZ = (maxTileZ * 128) - 1;
-        }
-
         Scene.eyeX = eyeX;
         Scene.eyeY = eyeY;
         Scene.eyeZ = eyeZ;
 
-        eyeTileX = eyeX / 128;
-        eyeTileZ = eyeZ / 128;
+        // The camera itself may be outside the scene; the tile it is drawn from may not.
+        eyeTileX = Math.max(0, Math.min(eyeX >> 7, maxTileX - 1));
+        eyeTileZ = Math.max(0, Math.min(eyeZ >> 7, maxTileZ - 1));
 
         Scene.topLevel = topLevel;
 
-        minDrawTileX = eyeTileX - 25;
-        minDrawTileZ = eyeTileZ - 25;
-        maxDrawTileX = eyeTileX + 25;
-        maxDrawTileZ = eyeTileZ + 25;
+        minDrawTileX = eyeTileX - DRAW_DISTANCE;
+        minDrawTileZ = eyeTileZ - DRAW_DISTANCE;
+        maxDrawTileX = eyeTileX + DRAW_DISTANCE;
+        maxDrawTileZ = eyeTileZ + DRAW_DISTANCE;
 
         if (minDrawTileX < 0) {
             minDrawTileX = 0;
@@ -1143,6 +1123,7 @@ public class Scene {
             maxDrawTileZ = maxTileZ;
         }
 
+        updateViewPlanes();
         updateActiveOccluders();
 
         tilesRemaining = 0;
@@ -1156,7 +1137,7 @@ public class Scene {
                         continue;
                     }
 
-                    if ((tile.drawLevel > topLevel) || (!visibilityMap[(x - eyeTileX) + 25][(z - eyeTileZ) + 25] && ((levelHeightmaps[level][x][z] - eyeY) < 2000))) {
+                    if ((tile.drawLevel > topLevel) || !tileOnScreen(tile)) {
                         tile.visible = false;
                         tile.update = false;
                         tile.checkLocSpans = 0;
@@ -1173,7 +1154,7 @@ public class Scene {
         for (int level = minLevel; level < maxLevel; level++) {
             SceneTile[][] tiles = levelTiles[level];
 
-            for (int dx = -25; dx <= 0; dx++) {
+            for (int dx = -DRAW_DISTANCE; dx <= 0; dx++) {
                 int rightTileX = eyeTileX + dx;
                 int leftTileX = eyeTileX - dx;
 
@@ -1181,7 +1162,7 @@ public class Scene {
                     continue;
                 }
 
-                for (int dz = -25; dz <= 0; dz++) {
+                for (int dz = -DRAW_DISTANCE; dz <= 0; dz++) {
                     int forwardTileZ = eyeTileZ + dz;
                     int backwardTileZ = eyeTileZ - dz;
 
@@ -1228,7 +1209,7 @@ public class Scene {
         for (int level = minLevel; level < maxLevel; level++) {
             SceneTile[][] tiles = levelTiles[level];
 
-            for (int deltaX = -25; deltaX <= 0; deltaX++) {
+            for (int deltaX = -DRAW_DISTANCE; deltaX <= 0; deltaX++) {
                 int rightTileX = eyeTileX + deltaX;
                 int leftTileX = eyeTileX - deltaX;
 
@@ -1236,7 +1217,7 @@ public class Scene {
                     continue;
                 }
 
-                for (int deltaZ = -25; deltaZ <= 0; deltaZ++) {
+                for (int deltaZ = -DRAW_DISTANCE; deltaZ <= 0; deltaZ++) {
                     int forwardTileZ = eyeTileZ + deltaZ;
                     int backwardTileZ = eyeTileZ - deltaZ;
 
@@ -1279,6 +1260,70 @@ public class Scene {
             }
         }
         takingInput = false;
+    }
+
+    /**
+     * Whether a tile or anything on it may be on screen. Counts the tiles around it too, so that
+     * leaving out tiles never changes the order things are drawn in within the picture.
+     */
+    private boolean tileOnScreen(SceneTile tile) {
+        int x = tile.x;
+        int z = tile.z;
+        boundsTop = Integer.MAX_VALUE;
+        boundsBottom = Integer.MIN_VALUE;
+        boundsReach = 128;
+
+        includeGround(levelHeightmaps[tile.occludeLevel], x, z);
+        if (tile.bridge != null) {
+            includeGround(levelHeightmaps[0], x, z);
+        }
+        if (tile.wall != null) {
+            includeEntity(tile.wall.entityA, tile.wall.y, 0);
+            includeEntity(tile.wall.entityB, tile.wall.y, 0);
+        }
+        if (tile.wallDecoration != null) {
+            includeEntity(tile.wallDecoration.entity, tile.wallDecoration.y, 0);
+        }
+        if (tile.groundDecoration != null) {
+            includeEntity(tile.groundDecoration.entity, tile.groundDecoration.y, 0);
+        }
+        if (tile.objStack != null) {
+            includeEntity(tile.objStack.topObj, tile.objStack.y - tile.objStack.offset, 0);
+        }
+        for (int i = 0; i < tile.locCount; i++) {
+            SceneLoc loc = tile.locs[i];
+            includeEntity(loc.entity, loc.y, 64 * Math.max(loc.maxSceneTileX - loc.minSceneTileX, loc.maxSceneTileZ - loc.minSceneTileZ));
+        }
+
+        int sceneX = x << 7;
+        int sceneZ = z << 7;
+        // From high up, as in some cutscenes, the ground is drawn however far away it is.
+        int sides = ((levelHeightmaps[tile.occludeLevel][x][z] - eyeY) >= 2000) ? 5 : 6;
+        return boxOnScreen(sceneX - boundsReach, boundsTop, sceneZ - boundsReach, sceneX + 128 + boundsReach, boundsBottom, sceneZ + 128 + boundsReach, sides);
+    }
+
+    private static void includeGround(int[][] heightmap, int x, int z) {
+        for (int corner = 0; corner < 4; corner++) {
+            int y = heightmap[x + (corner & 1)][z + (corner >> 1)];
+            boundsTop = Math.min(boundsTop, y); // up is negative
+            boundsBottom = Math.max(boundsBottom, y);
+        }
+    }
+
+    /**
+     * @param spread how far from the middle of the tile the entity may stand.
+     */
+    private static void includeEntity(Entity entity, int y, int spread) {
+        if (entity instanceof Model model) {
+            boundsTop = Math.min(boundsTop, y - model.minY);
+            boundsBottom = Math.max(boundsBottom, y + model.maxY);
+            boundsReach = Math.max(boundsReach, model.radius + spread);
+        } else if (entity != null) {
+            // Players, animated objects and the like only have a size once they are drawn.
+            boundsTop = Math.min(boundsTop, y - 1000);
+            boundsBottom = Math.max(boundsBottom, y + 250);
+            boundsReach = Math.max(boundsReach, 500 + spread);
+        }
     }
 
     public void drawTile(SceneTile next, boolean checkAdjacent) {
@@ -1587,7 +1632,17 @@ public class Scene {
                         farthest.cycle = cycle;
 
                         if (locVisible(occludeLevel, farthest.minSceneTileX, farthest.maxSceneTileX, farthest.minSceneTileZ, farthest.maxSceneTileZ, farthest.entity.minY)) {
-                            farthest.entity.draw(farthest.yaw, sinEyePitch, cosEyePitch, sinEyeYaw, cosEyeYaw, farthest.x - eyeX, farthest.y - eyeY, farthest.z - eyeZ, farthest.bitset);
+                            HdScene hd = HdScene.recording;
+                            if (hd != null) {
+                                hd.moveEntity(farthest.fractionX, farthest.fractionY, farthest.fractionZ, farthest.fractionYaw);
+                            }
+                            try {
+                                farthest.entity.draw(farthest.yaw, sinEyePitch, cosEyePitch, sinEyeYaw, cosEyeYaw, farthest.x - eyeX, farthest.y - eyeY, farthest.z - eyeZ, farthest.bitset);
+                            } finally {
+                                if (hd != null) {
+                                    hd.moveEntity(0, 0, 0, 0);
+                                }
+                            }
                         }
 
                         for (int x = farthest.minSceneTileX; x <= farthest.maxSceneTileX; x++) {
@@ -1608,7 +1663,7 @@ public class Scene {
                     }
                 } catch (Exception e) {
                     // Keep drawing the rest of the scene without this tile's objects.
-                    Log.warn("Drawing objects on a tile failed", e);
+                    Log.warnOnce("Drawing objects on a tile failed", e);
                     tile.containsLocs = false;
                 }
             }
@@ -1813,6 +1868,16 @@ public class Scene {
     }
 
     public void drawTileUnderlay(SceneTileUnderlay underlay, int level, int sinEyePitch, int cosEyePitch, int sinEyeYaw, int cosEyeYaw, int tileX, int tileZ) {
+        HdScene hd = HdScene.recording;
+
+        if (hd != null) {
+            hd.addUnderlay(underlay, levelHeightmaps[level], tileX, tileZ, lowmem);
+
+            if (!takingInput) {
+                return;
+            }
+        }
+
         int x3;
         int x0 = x3 = (tileX << 7) - eyeX;
         int z1;
@@ -1894,7 +1959,9 @@ public class Scene {
                 clickTileZ = tileZ;
             }
 
-            if (underlay.textureID == -1) {
+            if (hd != null) {
+                // Already added to the HD scene; only the click test is needed.
+            } else if (underlay.textureID == -1) {
                 if (underlay.northeastColor != 12345678) {
                     Draw3D.fillGouraudTriangle(py2, py3, py1, px2, px3, px1, underlay.northeastColor, underlay.northwestColor, underlay.southeastColor);
                 }
@@ -1918,7 +1985,9 @@ public class Scene {
                 clickTileZ = tileZ;
             }
 
-            if (underlay.textureID == -1) {
+            if (hd != null) {
+                // Already added to the HD scene; only the click test is needed.
+            } else if (underlay.textureID == -1) {
                 if (underlay.southwestColor != 12345678) {
                     Draw3D.fillGouraudTriangle(py0, py1, py3, px0, px1, px3, underlay.southwestColor, underlay.southeastColor, underlay.northwestColor);
                 }
@@ -1934,6 +2003,16 @@ public class Scene {
     }
 
     public void drawTileOverlay(int tileX, int sinEyePitch, int sinEyeYaw, SceneTileOverlay overlay, int cosEyePitch, int tileZ, int cosEyeYaw) {
+        HdScene hd = HdScene.recording;
+
+        if (hd != null) {
+            hd.addOverlay(overlay, lowmem);
+
+            if (!takingInput) {
+                return;
+            }
+        }
+
         int vertexCount = overlay.vertexX.length;
         for (int v = 0; v < vertexCount; v++) {
             int x = overlay.vertexX[v] - eyeX;
@@ -1985,7 +2064,9 @@ public class Scene {
                     clickTileZ = tileZ;
                 }
 
-                if ((overlay.triangleTextureIDs == null) || (overlay.triangleTextureIDs[v] == -1)) {
+                if (hd != null) {
+                    // Already added to the HD scene; only the click test is needed.
+                } else if ((overlay.triangleTextureIDs == null) || (overlay.triangleTextureIDs[v] == -1)) {
                     if (overlay.triangleColorA[v] != 12345678) {
                         Draw3D.fillGouraudTriangle(y0, y1, y2, x0, x1, x2, overlay.triangleColorA[v], overlay.triangleColorB[v], overlay.triangleColorC[v]);
                     }
@@ -2003,7 +2084,7 @@ public class Scene {
         }
     }
 
-    public int mulLightness(int hsl, int lightness) {
+    public static int mulLightness(int hsl, int lightness) {
         lightness = 127 - lightness;
         lightness = (lightness * (hsl & 0x7f)) / 160;
         if (lightness < 2) {
@@ -2042,43 +2123,19 @@ public class Scene {
         int count = levelOccluderCount[topLevel];
         SceneOccluder[] occluders = levelOccluders[topLevel];
 
-        for (int i = 0; i < count; i++) {
+        // Running out of room only means that less is skipped.
+        for (int i = 0; (i < count) && (activeOccluderCount < activeOccluders.length); i++) {
             SceneOccluder occluder = occluders[i];
 
+            // One that is off screen, or further away than anything that is drawn, cannot hide anything.
+            if ((occluder.maxTileX < (eyeTileX - DRAW_DISTANCE)) || (occluder.minTileX > (eyeTileX + DRAW_DISTANCE)) || (occluder.maxTileZ < (eyeTileZ - DRAW_DISTANCE)) || (occluder.minTileZ > (eyeTileZ + DRAW_DISTANCE))) {
+                continue;
+            }
+            if (!boxOnScreen(occluder.minX, occluder.minY, occluder.minZ, occluder.maxX, occluder.maxY, occluder.maxZ, 5)) {
+                continue;
+            }
+
             if (occluder.type == SceneOccluder.TYPE_WALL_X) {
-                int x = (occluder.minTileX - eyeTileX) + 25;
-
-                if ((x < 0) || (x > 50)) {
-                    continue;
-                }
-
-                // Think of min/maxZ as the relative Z value in our visibility map, the +25 is because
-                // the visibility map origin is at 25,25
-                int minZ = (occluder.minTileZ - eyeTileZ) + 25;
-                int maxZ = (occluder.maxTileZ - eyeTileZ) + 25;
-
-                if (minZ < 0) {
-                    minZ = 0;
-                }
-
-                if (maxZ > 50) {
-                    maxZ = 50;
-                }
-
-                boolean ok = false;
-
-                // checks if we can at least see one tile in the forward direction starting from our occluder
-                while (minZ <= maxZ) {
-                    if (visibilityMap[x][minZ++]) {
-                        ok = true;
-                        break;
-                    }
-                }
-
-                if (!ok) {
-                    continue;
-                }
-
                 int deltaMinX = eyeX - occluder.minX;
 
                 if (deltaMinX > 32) {
@@ -2101,37 +2158,6 @@ public class Scene {
             }
 
             if (occluder.type == SceneOccluder.TYPE_WALL_Z) {
-                int distanceMinTileZ = (occluder.minTileZ - eyeTileZ) + 25;
-
-                if ((distanceMinTileZ < 0) || (distanceMinTileZ > 50)) {
-                    continue;
-                }
-
-                int distanceMinTileX = (occluder.minTileX - eyeTileX) + 25;
-
-                if (distanceMinTileX < 0) {
-                    distanceMinTileX = 0;
-                }
-
-                int distanceMaxTileX = (occluder.maxTileX - eyeTileX) + 25;
-
-                if (distanceMaxTileX > 50) {
-                    distanceMaxTileX = 50;
-                }
-
-                boolean ok = false;
-
-                while (distanceMinTileX <= distanceMaxTileX) {
-                    if (visibilityMap[distanceMinTileX++][distanceMinTileZ]) {
-                        ok = true;
-                        break;
-                    }
-                }
-
-                if (!ok) {
-                    continue;
-                }
-
                 int deltaMinZ = eyeZ - occluder.minZ;
 
                 if (deltaMinZ > 32) {
@@ -2157,53 +2183,13 @@ public class Scene {
                     continue;
                 }
 
-                int deltaMinTileZ = (occluder.minTileZ - eyeTileZ) + 25;
-
-                if (deltaMinTileZ < 0) {
-                    deltaMinTileZ = 0;
-                }
-
-                int deltaMaxTileZ = (occluder.maxTileZ - eyeTileZ) + 25;
-
-                if (deltaMaxTileZ > 50) {
-                    deltaMaxTileZ = 50;
-                }
-
-                if (deltaMinTileZ <= deltaMaxTileZ) {
-                    int deltaMinTileX = (occluder.minTileX - eyeTileX) + 25;
-
-                    if (deltaMinTileX < 0) {
-                        deltaMinTileX = 0;
-                    }
-
-                    int deltaMaxTileX = (occluder.maxTileX - eyeTileX) + 25;
-
-                    if (deltaMaxTileX > 50) {
-                        deltaMaxTileX = 50;
-                    }
-
-                    boolean ok = false;
-
-                    find_visible_tile:
-                    for (int x = deltaMinTileX; x <= deltaMaxTileX; x++) {
-                        for (int z = deltaMinTileZ; z <= deltaMaxTileZ; z++) {
-                            if (visibilityMap[x][z]) {
-                                ok = true;
-                                break find_visible_tile;
-                            }
-                        }
-                    }
-
-                    if (ok) {
-                        occluder.mode = 5;
-                        occluder.minDeltaX = ((occluder.minX - eyeX) << 10) / deltaMaxY;
-                        occluder.maxDeltaX = ((occluder.maxX - eyeX) << 10) / deltaMaxY;
-                        occluder.minDeltaZ = ((occluder.minZ - eyeZ) << 10) / deltaMaxY;
-                        occluder.maxDeltaZ = ((occluder.maxZ - eyeZ) << 10) / deltaMaxY;
-                        activeOccluders[activeOccluderCount++] = occluder;
-                        activeGroundOccluderCount++;
-                    }
-                }
+                occluder.mode = 5;
+                occluder.minDeltaX = ((occluder.minX - eyeX) << 10) / deltaMaxY;
+                occluder.maxDeltaX = ((occluder.maxX - eyeX) << 10) / deltaMaxY;
+                occluder.minDeltaZ = ((occluder.minZ - eyeZ) << 10) / deltaMaxY;
+                occluder.maxDeltaZ = ((occluder.maxZ - eyeZ) << 10) / deltaMaxY;
+                activeOccluders[activeOccluderCount++] = occluder;
+                activeGroundOccluderCount++;
             }
         }
     }
@@ -2345,7 +2331,7 @@ public class Scene {
         } else if (type == 128) {
             return !occluded(sceneX, y1, sceneZ);
         } else {
-            System.out.println("Warning unsupported wall type");
+            Log.warnOnce("Unknown wall type: " + type);
             return false;
         }
     }
@@ -2423,10 +2409,10 @@ public class Scene {
                     continue;
                 }
                 int minZ = occluder.minZ + ((occluder.minDeltaZ * dx) >> 10);
-                int macZ = occluder.maxZ + ((occluder.maxDeltaZ * dx) >> 10);
+                int maxZ = occluder.maxZ + ((occluder.maxDeltaZ * dx) >> 10);
                 int minY = occluder.minY + ((occluder.minDeltaY * dx) >> 10);
                 int maxY = occluder.maxY + ((occluder.maxDeltaY * dx) >> 10);
-                if ((z >= minZ) && (z <= macZ) && (y >= minY) && (y <= maxY)) {
+                if ((z >= minZ) && (z <= maxZ) && (y >= minY) && (y <= maxY)) {
                     return true;
                 }
             } else if (occluder.mode == 3) {

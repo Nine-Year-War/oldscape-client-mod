@@ -44,7 +44,8 @@ public class LocType {
     public static LruCache<Long, Model> modelCacheStatic = new LruCache<>(500);
 
     public static LocType get(int locID) {
-        if (locID >= count) {
+        if ((locID < 0) || (locID >= count)) {
+            Log.warnOnce("Unknown object: " + locID);
             locID = 0;
         }
         for (int i = 0; i < 20; i++) {
@@ -89,7 +90,7 @@ public class LocType {
     public byte lightAmbient;
     public int translateX;
     public String name;
-    public int scaleY;
+    public int scaleZ;
     public byte lightAttenuation;
     public int sizeX;
     public int translateY;
@@ -116,7 +117,7 @@ public class LocType {
      * @see Model#Model(boolean, boolean, Model)
      */
     public boolean dynamic;
-    public int scaleZ;
+    public int scaleY;
     public int[] modelIDs;
     public int varbit;
     public int decorOffset;
@@ -157,8 +158,8 @@ public class LocType {
         invert = false;
         castShadow = true;
         scaleX = 128;
-        scaleZ = 128;
         scaleY = 128;
+        scaleZ = 128;
         interactionSideFlags = 0;
         translateX = 0;
         translateY = 0;
@@ -176,7 +177,7 @@ public class LocType {
             return;
         }
         for (int modelID : modelIDs) {
-            onDemand.prefetch(modelID & 0xffff, 0);
+            onDemand.prefetchSoon(0, modelID & 0xffff);
         }
     }
 
@@ -260,6 +261,13 @@ public class LocType {
         }
     }
 
+    /**
+     * What a finished model is kept under. Objects have up to ten shapes.
+     */
+    private long getModelKey(int kindIndex, int rotation, int transformID) {
+        return ((long) (transformID + 1) << 32) + ((long) index << 11) + ((long) kindIndex << 3) + rotation;
+    }
+
     public Model getModel(int kind, int transformID, int rotation) {
         Model model = null;
         long bitset;
@@ -269,7 +277,7 @@ public class LocType {
                 return null;
             }
 
-            bitset = ((long) index << 6) + rotation + ((long) (transformID + 1) << 32);
+            bitset = getModelKey(0, rotation, transformID);
             Model cached = modelCacheDynamic.get(bitset);
 
             if (cached != null) {
@@ -297,7 +305,7 @@ public class LocType {
                         return null;
                     }
                     if (flip) {
-                        model.rotateY180();
+                        model.mirrorZ();
                     }
                     modelCacheStatic.put((long) modelID, model);
                 }
@@ -325,7 +333,7 @@ public class LocType {
                 return null;
             }
 
-            bitset = ((long) this.index << 6) + ((long) kindIndex << 3) + rotation + ((long) (transformID + 1) << 32);
+            bitset = getModelKey(kindIndex, rotation, transformID);
 
             Model cached = modelCacheDynamic.get(bitset);
 
@@ -350,14 +358,14 @@ public class LocType {
                 }
 
                 if (flip) {
-                    model.rotateY180();
+                    model.mirrorZ();
                 }
 
                 modelCacheStatic.put((long) modelID, model);
             }
         }
 
-        boolean scaled = (scaleX != 128) || (scaleZ != 128) || (scaleY != 128);
+        boolean scaled = (scaleX != 128) || (scaleY != 128) || (scaleZ != 128);
         boolean translated = (translateX != 0) || (translateY != 0) || (translateZ != 0);
 
         Model modified = new Model(srcColor == null, SeqTransform.isNull(transformID), (rotation == 0) && (transformID == -1) && !scaled && !translated, model);
@@ -380,7 +388,7 @@ public class LocType {
         }
 
         if (scaled) {
-            modified.scale(scaleX, scaleY, scaleZ);
+            modified.scale(scaleX, scaleZ, scaleY);
         }
 
         if (translated) {
@@ -492,9 +500,9 @@ public class LocType {
             } else if (code == 65) {
                 scaleX = buffer.readU16();
             } else if (code == 66) {
-                scaleZ = buffer.readU16();
-            } else if (code == 67) {
                 scaleY = buffer.readU16();
+            } else if (code == 67) {
+                scaleZ = buffer.readU16();
             } else if (code == 68) {
                 mapsceneIcon = buffer.readU16();
             } else if (code == 69) {

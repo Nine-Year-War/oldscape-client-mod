@@ -49,8 +49,11 @@ public class PathingEntity extends Entity {
     public int forceMoveEndSceneTileX;
     public int forceMoveStartSceneTileZ;
     public int forceMoveEndSceneTileZ;
-    public int forceMoveEndCycle;
+    /**
+     * The {@link Game#loopCycle} in which the movement starts.
+     */
     public int forceMoveStartCycle;
+    public int forceMoveEndCycle;
     public int forceMoveFaceDirection;
     public int x;
     public int z;
@@ -59,6 +62,14 @@ public class PathingEntity extends Entity {
     public int seqTurnAroundID = -1;
     public int seqTurnLeftID = -1;
     public int seqTurnRightID = -1;
+    /**
+     * Where this entity was at the end of the tick before, and the cycle this was noted in. Only for
+     * drawing (see {@link #drawX}).
+     */
+    private int previousX;
+    private int previousZ;
+    private int previousYaw;
+    private int previousCycle = -1;
 
     public PathingEntity() {
     }
@@ -100,6 +111,37 @@ public class PathingEntity extends Entity {
     public void resetPath() {
         pathLength = 0;
         seqPathLength = 0;
+    }
+
+    /**
+     * Notes where this entity is before a tick moves it.
+     */
+    public void beginMovement() {
+        previousX = x;
+        previousZ = z;
+        previousYaw = yaw;
+        previousCycle = Game.loopCycle;
+    }
+
+    /**
+     * Where to draw this entity in HD mode, which draws it on its way from the last tick to this one.
+     *
+     * @param tickFraction see {@link GameShell#tickFraction}.
+     */
+    public double drawX(double tickFraction) {
+        return movedThisTick() ? Between.position(previousX, x, tickFraction) : x;
+    }
+
+    public double drawZ(double tickFraction) {
+        return movedThisTick() ? Between.position(previousZ, z, tickFraction) : z;
+    }
+
+    public double drawYaw(double tickFraction) {
+        return movedThisTick() ? Between.angle(previousYaw, yaw, tickFraction) : yaw;
+    }
+
+    private boolean movedThisTick() {
+        return previousCycle == Game.loopCycle;
     }
 
     public void hit(int type, int damage) {

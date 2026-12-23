@@ -1,8 +1,5 @@
-import java.io.FileNotFoundException;
 import java.io.IOException;
-import java.io.OutputStream;
-import java.nio.file.Files;
-import java.nio.file.Path;
+import java.util.Locale;
 
 /**
  * A simple file archive format.
@@ -54,19 +51,9 @@ public class FileArchive {
         }
     }
 
-    public void export(String s, Path dst) throws IOException {
-        byte[] data = read(s);
-        if (data == null) {
-            throw new FileNotFoundException(s);
-        }
-        try (OutputStream out = Files.newOutputStream(dst)) {
-            out.write(data);
-        }
-    }
-
     public byte[] read(String s) throws IOException {
         int hash = 0;
-        s = s.toUpperCase();
+        s = s.toUpperCase(Locale.ROOT);
         for (int j = 0; j < s.length(); j++) {
             hash = ((hash * 61) + s.charAt(j)) - 32;
         }

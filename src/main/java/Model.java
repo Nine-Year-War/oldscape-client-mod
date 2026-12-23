@@ -24,8 +24,12 @@ public class Model extends Entity {
     public static int[] vertexViewSpaceY = new int[4096];
     public static int[] vertexViewSpaceZ = new int[4096];
 
-    public static int[] tmpDepthFaceCount = new int[1500];
-    public static int[][] tmpDepthFaces = new int[1500][512];
+    /**
+     * More than the {@link #maxDepth} of any model in the cache. The deepest is 1637.
+     */
+    private static final int MAX_DEPTH = 2048;
+    public static int[] tmpDepthFaceCount = new int[MAX_DEPTH];
+    public static int[][] tmpDepthFaces = new int[MAX_DEPTH][512];
     public static int[] tmpPriorityFaceCount = new int[12];
     public static int[][] tmpPriorityFaces = new int[12][2000];
     public static int[] tmpPriority10FaceDepth = new int[2000];
@@ -41,7 +45,7 @@ public class Model extends Entity {
     public static int[] sin = Draw3D.sin;
     public static int[] cos = Draw3D.cos;
     public static int[] palette = Draw3D.palette;
-    public static int[] reciprical16 = Draw3D.reciprocal16;
+    public static int[] reciprocal16 = Draw3D.reciprocal16;
 
     public static final class Header {
         public byte[] data;
@@ -84,7 +88,7 @@ public class Model extends Entity {
         sin = null;
         cos = null;
         palette = null;
-        reciprical16 = null;
+        reciprocal16 = null;
     }
 
     public static void init(int count, OnDemand ondemand) {
@@ -284,11 +288,18 @@ public class Model extends Entity {
      * @see #calculateBoundsAABB()
      */
     public int radius;
+    /**
+     * How far the model can reach towards the camera from its middle, whichever way it is turned:
+     * the square root of (radius * radius) + (minY * minY).
+     */
     public int minDepth;
+    /**
+     * {@link #minDepth}, plus how far it can reach away from the camera:
+     * the square root of (radius * radius) + (maxY * maxY).
+     */
     public int maxDepth;
     /**
-     * minDepth = (int) Math.sqrt((radius * radius) + (super.minY * super.minY));
-     * maxDepth = minDepth + (int) Math.sqrt((radius * radius) + (maxY * maxY));
+     * How high up items lie that are on top of this model, such as a table.
      */
     public int objRaise;
     /**
@@ -479,7 +490,7 @@ public class Model extends Entity {
                 faceVertexC[face] = c;
             }
 
-            // reuse a, c, new b
+            // reuse a, the last c is b, new c
             if (orientation == 2) {
                 b = c;
                 c = buf0.readSmart() + last;
@@ -489,7 +500,7 @@ public class Model extends Entity {
                 faceVertexC[face] = c;
             }
 
-            // reuse c, b, new a
+            // reuse b, the last c is a, new c
             if (orientation == 3) {
                 a = c;
                 c = buf0.readSmart() + last;
@@ -1525,9 +1536,10 @@ public class Model extends Entity {
     }
 
     /**
-     * Performs the equivalent operation of rotating the entire model on the Y axis by 180 degrees.
+     * Mirrors the model: what was north is south. The corners of each face change places too, so that it
+     * still faces outwards.
      */
-    public void rotateY180() {
+    public void mirrorZ() {
         for (int v = 0; v < vertexCount; v++) {
             vertexZ[v] = -vertexZ[v];
         }
@@ -1539,18 +1551,18 @@ public class Model extends Entity {
     }
 
     /**
-     * Scales the model. This method assumes 25.7 fixed-point integers, which means the value 1.0 will be <code>1<<7</code>
+     * Scales the model. This method assumes 25.7 fixed-point integers, which means the value 1.0 will be {@code 1 << 7}
      * or 128.
      *
      * @param x the x scalar.
-     * @param y the y scalar.
      * @param z the z scalar.
+     * @param y the y scalar, for the height.
      */
-    public void scale(int x, int y, int z) {
+    public void scale(int x, int z, int y) {
         for (int v = 0; v < vertexCount; v++) {
             vertexX[v] = (vertexX[v] * x) / 128;
-            vertexY[v] = (vertexY[v] * z) / 128;
-            vertexZ[v] = (vertexZ[v] * y) / 128;
+            vertexY[v] = (vertexY[v] * y) / 128;
+            vertexZ[v] = (vertexZ[v] * z) / 128;
         }
     }
 
@@ -1749,6 +1761,7 @@ public class Model extends Entity {
         int sinEyePitch = sin[eyePitch];
         int cosEyePitch = cos[eyePitch];
         int midZ = ((eyeY * sinEyePitch) + (eyeZ * cosEyePitch)) >> 16;
+        boolean clipped = false;
 
         for (int v = 0; v < vertexCount; v++) {
             int x = vertexX[v];
@@ -1787,20 +1800,23 @@ public class Model extends Entity {
 
             // View Space -> Screen Space
 
-            vertexScreenX[v] = centerX + ((x << 9) / z);
-            vertexScreenY[v] = centerY + ((y << 9) / z);
+            if (z > 0) {
+                vertexScreenX[v] = centerX + ((x << 9) / z);
+                vertexScreenY[v] = centerY + ((y << 9) / z);
+            } else {
+                vertexScreenX[v] = -5000; // the camera is inside the model
+                clipped = true;
+            }
             vertexScreenZ[v] = z - midZ;
 
             // Store viewspace coordinates to be transformed into screen space later (textured or clipped triangles)
 
-            if (texturedFaceCount > 0) {
-                vertexViewSpaceX[v] = x;
-                vertexViewSpaceY[v] = y;
-                vertexViewSpaceZ[v] = z;
-            }
+            vertexViewSpaceX[v] = x;
+            vertexViewSpaceY[v] = y;
+            vertexViewSpaceZ[v] = z;
         }
         try {
-            draw(false, false, 0);
+            draw(clipped, false, 0);
         } catch (Exception ignored) {
             // Kept from the original client: skip a model the rasterizer cannot handle this frame rather than crash.
         }
@@ -1983,6 +1999,10 @@ public class Model extends Entity {
                 vertexViewSpaceZ[v] = z;
             }
         }
+        if (HdScene.recording != null) {
+            HdScene.recording.beginModel(this, yaw, relativeX, relativeY, relativeZ);
+        }
+
         try {
             draw(clipped, picking, bitset);
         } catch (Exception ignored) {
@@ -1998,6 +2018,8 @@ public class Model extends Entity {
      * @param bitset  the bitset. Used with <code>pick</code> set to true.
      */
     public void draw(boolean clipped, boolean picking, int bitset) {
+        HdScene hd = HdScene.recording;
+
         for (int depth = 0; depth < maxDepth; depth++) {
             tmpDepthFaceCount[depth] = 0;
         }
@@ -2015,6 +2037,10 @@ public class Model extends Entity {
             int xC = vertexScreenX[c];
 
             if (clipped && ((xA == -5000) || (xB == -5000) || (xC == -5000))) {
+                if ((hd != null) && !hd.isFrontFacing(a, b, c)) {
+                    continue;
+                }
+
                 faceNearClipped[f] = true;
                 int depthAverage = ((vertexScreenZ[a] + vertexScreenZ[b] + vertexScreenZ[c]) / 3) + minDepth;
                 tmpDepthFaces[depthAverage][tmpDepthFaceCount[depthAverage]++] = f;
@@ -2025,13 +2051,20 @@ public class Model extends Entity {
                 }
 
                 // Back-face culling
-                int dxAB = xA - xB;
-                int dyAB = vertexScreenY[a] - vertexScreenY[b];
-                int dxCB = xC - xB;
-                int dyCB = vertexScreenY[c] - vertexScreenY[b];
+                if (hd != null) {
+                    // Whole pixels would also leave out thin faces that show at a higher resolution.
+                    if (!hd.isFrontFacing(a, b, c)) {
+                        continue;
+                    }
+                } else {
+                    int dxAB = xA - xB;
+                    int dyAB = vertexScreenY[a] - vertexScreenY[b];
+                    int dxCB = xC - xB;
+                    int dyCB = vertexScreenY[c] - vertexScreenY[b];
 
-                if (((dxAB * dyCB) - (dyAB * dxCB)) <= 0) {
-                    continue;
+                    if (((dxAB * dyCB) - (dyAB * dxCB)) <= 0) {
+                        continue;
+                    }
                 }
 
                 faceNearClipped[f] = false;
@@ -2215,6 +2248,17 @@ public class Model extends Entity {
      * @param face the face id.
      */
     public void drawFace(int face) {
+        if (HdScene.recording != null) {
+            HdScene.recording.addFace(this, face);
+            return;
+        }
+
+        if (faceAlpha == null) {
+            Draw3D.alpha = 0;
+        } else {
+            Draw3D.alpha = faceAlpha[face];
+        }
+
         if (faceNearClipped[face]) {
             drawNearClippedFace(face);
             return;
@@ -2224,12 +2268,6 @@ public class Model extends Entity {
         int b = faceVertexB[face];
         int c = faceVertexC[face];
         Draw3D.clipX = faceClippedX[face];
-
-        if (faceAlpha == null) {
-            Draw3D.alpha = 0;
-        } else {
-            Draw3D.alpha = faceAlpha[face];
-        }
 
         int type;
 
@@ -2286,14 +2324,14 @@ public class Model extends Entity {
             int colorA = faceColorA[face];
 
             if (zC >= 50) {
-                int scalar = (50 - zA) * reciprical16[zC - zA];
+                int scalar = (50 - zA) * reciprocal16[zC - zA];
                 clippedX[elements] = centerX + (((xA + (((vertexViewSpaceX[c] - xA) * scalar) >> 16)) << 9) / 50);
                 clippedY[elements] = centerY + (((yA + (((vertexViewSpaceY[c] - yA) * scalar) >> 16)) << 9) / 50);
                 clippedColor[elements++] = colorA + (((faceColorC[face] - colorA) * scalar) >> 16);
             }
 
             if (zB >= 50) {
-                int scalar = (50 - zA) * reciprical16[zB - zA];
+                int scalar = (50 - zA) * reciprocal16[zB - zA];
                 clippedX[elements] = centerX + (((xA + (((vertexViewSpaceX[b] - xA) * scalar) >> 16)) << 9) / 50);
                 clippedY[elements] = centerY + (((yA + (((vertexViewSpaceY[b] - yA) * scalar) >> 16)) << 9) / 50);
                 clippedColor[elements++] = colorA + (((faceColorB[face] - colorA) * scalar) >> 16);
@@ -2310,14 +2348,14 @@ public class Model extends Entity {
             int colorB = faceColorB[face];
 
             if (zA >= 50) {
-                int scalar = (50 - zB) * reciprical16[zA - zB];
+                int scalar = (50 - zB) * reciprocal16[zA - zB];
                 clippedX[elements] = centerX + (((xB + (((vertexViewSpaceX[a] - xB) * scalar) >> 16)) << 9) / 50);
                 clippedY[elements] = centerY + (((yB + (((vertexViewSpaceY[a] - yB) * scalar) >> 16)) << 9) / 50);
                 clippedColor[elements++] = colorB + (((faceColorA[face] - colorB) * scalar) >> 16);
             }
 
             if (zC >= 50) {
-                int scalar = (50 - zB) * reciprical16[zC - zB];
+                int scalar = (50 - zB) * reciprocal16[zC - zB];
                 clippedX[elements] = centerX + (((xB + (((vertexViewSpaceX[c] - xB) * scalar) >> 16)) << 9) / 50);
                 clippedY[elements] = centerY + (((yB + (((vertexViewSpaceY[c] - yB) * scalar) >> 16)) << 9) / 50);
                 clippedColor[elements++] = colorB + (((faceColorC[face] - colorB) * scalar) >> 16);
@@ -2334,14 +2372,14 @@ public class Model extends Entity {
             int colorC = faceColorC[face];
 
             if (zB >= 50) {
-                int k6 = (50 - zC) * reciprical16[zB - zC];
+                int k6 = (50 - zC) * reciprocal16[zB - zC];
                 clippedX[elements] = centerX + (((xC + (((vertexViewSpaceX[b] - xC) * k6) >> 16)) << 9) / 50);
                 clippedY[elements] = centerY + (((yC + (((vertexViewSpaceY[b] - yC) * k6) >> 16)) << 9) / 50);
                 clippedColor[elements++] = colorC + (((faceColorB[face] - colorC) * k6) >> 16);
             }
 
             if (zA >= 50) {
-                int l6 = (50 - zC) * reciprical16[zA - zC];
+                int l6 = (50 - zC) * reciprocal16[zA - zC];
                 clippedX[elements] = centerX + (((xC + (((vertexViewSpaceX[a] - xC) * l6) >> 16)) << 9) / 50);
                 clippedY[elements] = centerY + (((yC + (((vertexViewSpaceY[a] - yC) * l6) >> 16)) << 9) / 50);
                 clippedColor[elements++] = colorC + (((faceColorA[face] - colorC) * l6) >> 16);

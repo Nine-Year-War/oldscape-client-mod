@@ -1,7 +1,6 @@
-/* Class7 - Decompiled by JODE
- * Visit http://jode.sourceforge.net/
+/**
+ * Builds the {@link Scene} and the {@link CollisionMap}s of a region from its map files.
  */
-
 public class SceneBuilder {
 
     public static final int[] WALL_DECORATION_ROTATION_FORWARD_X = {1, 0, -1, 0};

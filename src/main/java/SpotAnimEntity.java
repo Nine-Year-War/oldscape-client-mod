@@ -38,8 +38,8 @@ public class SpotAnimEntity extends Entity {
             model.labelVertices = null;
         }
 
-        if ((type.scaleXY != 128) || (type.scaleZ != 128)) {
-            model.scale(type.scaleXY, type.scaleXY, type.scaleZ);
+        if ((type.scaleXZ != 128) || (type.scaleY != 128)) {
+            model.scale(type.scaleXZ, type.scaleXZ, type.scaleY);
         }
 
         if (type.rotation != 0) {

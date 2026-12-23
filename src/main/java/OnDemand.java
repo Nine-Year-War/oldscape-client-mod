@@ -10,6 +10,11 @@ import java.util.zip.CRC32;
 
 public class OnDemand implements Runnable {
 
+    /**
+     * The server hangs up on a client that is silent for 15 seconds.
+     */
+    private static final long HEARTBEAT_NANOS = 10_000_000_000L;
+
     public final DoublyLinkedList pending = new DoublyLinkedList();
     public final CRC32 crc32 = new CRC32();
     public final byte[] buffer = new byte[500];
@@ -25,7 +30,10 @@ public class OnDemand implements Runnable {
     public int totalPrefetchFiles;
     public int topPriority;
     public String message = "";
-    public int heartbeatCycle;
+    /**
+     * When something was last sent to the update server, from {@link System#nanoTime}.
+     */
+    volatile long lastSendTime;
     public long socketOpenTime;
     public int[] mapLocFile;
     public int cycle;
@@ -33,9 +41,12 @@ public class OnDemand implements Runnable {
     public int partOffset;
     public int partAvailable;
     public int[] midiIndex;
-    public int failCount;
+    /**
+     * How often in a row the update server could not be reached.
+     */
+    public volatile int failCount;
     public int[] mapLandFile;
-    public int loadedPretechFiles;
+    public int loadedPrefetchFiles;
     public boolean running = true;
     public OutputStream out;
     public int[] mapPrefetched;
@@ -126,7 +137,7 @@ public class OnDemand implements Runnable {
 
                         current = null;
                     } else {
-                        if ((current.data == null) && (part == 0)) {
+                        if ((part == 0) && ((current.data == null) || (current.data.length != size))) {
                             current.data = new byte[size];
                         }
 
@@ -141,6 +152,11 @@ public class OnDemand implements Runnable {
 
                 if (partAvailable > (size - (part * 500))) {
                     partAvailable = size - (part * 500);
+                }
+
+                if ((current != null) && ((partAvailable <= 0) || (size != current.data.length))) {
+                    current.data = null;
+                    throw new IOException("part " + part + " of a file of " + size + " bytes");
                 }
             }
 
@@ -321,8 +337,8 @@ public class OnDemand implements Runnable {
             }
 
             out.write(buffer, 0, 4);
-            heartbeatCycle = 0;
-            failCount = -10000;
+            lastSendTime = System.nanoTime();
+            failCount = 0;
             return;
         } catch (IOException e) {
             Log.warn("Update server request failed; will reconnect", e);
@@ -384,105 +400,124 @@ public class OnDemand implements Runnable {
 
     @Override
     public void run() {
-        try {
-            while (running) {
-                cycle++;
-
-                int del = 20;
-
-                if ((topPriority == 0) && (game.filestores[0] != null)) {
-                    del = 50;
-                }
-
-                try {
-                    Thread.sleep(del);
-                } catch (InterruptedException ignored) {
-                }
-
-                active = true;
-
-                for (int j = 0; j < 100; j++) {
-                    if (!active) {
-                        break;
-                    }
-
-                    active = false;
-
-                    handleQueue();
-                    handlePending();
-
-                    if ((importantCount == 0) && (j >= 5)) {
-                        break;
-                    }
-
-                    handleExtras();
-
-                    if (in != null) {
-                        read();
-                    }
-                }
-
-                boolean loading = false;
-
-                for (OnDemandRequest request = (OnDemandRequest) pending.peekFront(); request != null; request = (OnDemandRequest) pending.prev()) {
-                    if (request.important) {
-                        loading = true;
-                        request.cycle++;
-
-                        if (request.cycle > 50) {
-                            request.cycle = 0;
-                            send(request);
-                        }
-                    }
-                }
-
-                if (!loading) {
-                    for (OnDemandRequest request = (OnDemandRequest) pending.peekFront(); request != null; request = (OnDemandRequest) pending.prev()) {
-                        loading = true;
-                        request.cycle++;
-
-                        if (request.cycle > 50) {
-                            request.cycle = 0;
-                            send(request);
-                        }
-                    }
-                }
-
-                if (loading) {
-                    waitCycles++;
-
-                    if (waitCycles > 750) {
-                        disconnect();
-                    }
-                } else {
-                    waitCycles = 0;
-                    message = "";
-                }
-
-                if (game.ingame && (socket != null) && (out != null) && ((topPriority > 0) || (game.filestores[0] == null))) {
-                    heartbeatCycle++;
-
-                    if (heartbeatCycle > 500) {
-                        heartbeatCycle = 0;
-                        buffer[0] = 0;
-                        buffer[1] = 0;
-                        buffer[2] = 0;
-                        buffer[3] = 10;
-
-                        try {
-                            out.write(buffer, 0, 4);
-                        } catch (IOException _ex) {
-                            waitCycles = 5000;
-                        }
-                    }
-                }
+        while (running) {
+            try {
+                Thread.sleep(((topPriority == 0) && (game.filestores[0] != null)) ? 50 : 20);
+            } catch (InterruptedException ignored) {
             }
-        } catch (Exception exception) {
-            Signlink.reporterror("Update server thread stopped", exception);
+
+            try {
+                update();
+            } catch (RuntimeException e) {
+                // Nonsense from the server, say. Nothing would load any more if this ended the thread.
+                Signlink.reporterror("Update server thread failed; reconnecting", e);
+                if (current != null) {
+                    current.data = null;
+                    current = null;
+                }
+                disconnect();
+            }
+        }
+        disconnect();
+    }
+
+    /**
+     * One round: looks for requested files in the cache, asks the server for the ones that are missing, and
+     * reads what it sent.
+     */
+    private void update() {
+        cycle++;
+        active = true;
+
+        for (int j = 0; j < 100; j++) {
+            if (!active) {
+                break;
+            }
+
+            active = false;
+
+            handleQueue();
+            handlePending();
+
+            if ((importantCount == 0) && (j >= 5)) {
+                break;
+            }
+
+            handleExtras();
+
+            if (in != null) {
+                read();
+            }
+        }
+
+        if (resendPending()) {
+            waitCycles++;
+
+            if (waitCycles > 750) {
+                disconnect();
+            }
+        } else {
+            waitCycles = 0;
+            message = "";
+        }
+
+        if ((out != null) && ((System.nanoTime() - lastSendTime) > HEARTBEAT_NANOS)) {
+            sendHeartbeat();
         }
     }
 
-    public void prefetch(int file, int store) {
+    /**
+     * Asks again for files that have not come for a while. The extra files only get their turn when the game
+     * is not waiting for any.
+     *
+     * @return whether there is something to wait for.
+     */
+    private boolean resendPending() {
+        for (boolean important : new boolean[]{true, false}) {
+            boolean loading = false;
+
+            for (OnDemandRequest request = (OnDemandRequest) pending.peekFront(); request != null; request = (OnDemandRequest) pending.prev()) {
+                if (important && !request.important) {
+                    continue;
+                }
+
+                loading = true;
+                request.cycle++;
+
+                if (request.cycle > 50) {
+                    request.cycle = 0;
+                    send(request);
+                }
+            }
+
+            if (loading) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private void sendHeartbeat() {
+        lastSendTime = System.nanoTime();
+        buffer[0] = 0;
+        buffer[1] = 0;
+        buffer[2] = 0;
+        buffer[3] = 10;
+
+        try {
+            out.write(buffer, 0, 4);
+        } catch (IOException e) {
+            // Nobody is waiting for a file. The next one that is needed opens a new connection.
+            disconnect();
+        }
+    }
+
+    /**
+     * Downloads a file soon that {@link #prefetch} has listed for quiet moments.
+     *
+     * @param store the kind of file: 0 models, 1 animations, 2 songs, 3 maps.
+     */
+    public void prefetchSoon(int store, int file) {
         if (game.filestores[0] == null) {
             return;
         }
@@ -548,6 +583,11 @@ public class OnDemand implements Runnable {
         request(0, id);
     }
 
+    /**
+     * Lists a file to be downloaded in quiet moments, unless the cache has it.
+     *
+     * @param archive the kind of file: 0 models, 1 animations, 2 songs, 3 maps.
+     */
     public void prefetch(byte priority, int archive, int file) {
         if (game.filestores[0] == null) {
             return;
@@ -600,7 +640,7 @@ public class OnDemand implements Runnable {
             }
 
             if (storeFilePriorities[request.store][request.file] != 0) {
-                loadedPretechFiles++;
+                loadedPrefetchFiles++;
             }
 
             storeFilePriorities[request.store][request.file] = 0;
@@ -668,11 +708,11 @@ public class OnDemand implements Runnable {
                     send(extra);
                     active = true;
 
-                    if (loadedPretechFiles < totalPrefetchFiles) {
-                        loadedPretechFiles++;
+                    if (loadedPrefetchFiles < totalPrefetchFiles) {
+                        loadedPrefetchFiles++;
                     }
 
-                    message = "Loading extra files - " + loadedPretechFiles * 100 / totalPrefetchFiles + "%";
+                    message = "Loading extra files - " + loadedPrefetchFiles * 100 / totalPrefetchFiles + "%";
                     requestCount++;
 
                     if (requestCount == 10) {
@@ -701,11 +741,11 @@ public class OnDemand implements Runnable {
                     send(req);
                     active = true;
 
-                    if (loadedPretechFiles < totalPrefetchFiles) {
-                        loadedPretechFiles++;
+                    if (loadedPrefetchFiles < totalPrefetchFiles) {
+                        loadedPrefetchFiles++;
                     }
 
-                    message = "Loading extra files - " + loadedPretechFiles * 100 / totalPrefetchFiles + "%";
+                    message = "Loading extra files - " + loadedPrefetchFiles * 100 / totalPrefetchFiles + "%";
                     requestCount++;
 
                     if (requestCount == 10) {

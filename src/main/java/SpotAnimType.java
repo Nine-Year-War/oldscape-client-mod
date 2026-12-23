@@ -29,8 +29,8 @@ public class SpotAnimType {
     public int modelID;
     public int seqID = -1;
     public SeqType seq;
-    public int scaleXY = 128;
-    public int scaleZ = 128;
+    public int scaleXZ = 128;
+    public int scaleY = 128;
     public int rotation;
     public int lightAmbient;
     public int lightAttenuation;
@@ -51,9 +51,9 @@ public class SpotAnimType {
                     seq = SeqType.instances[seqID];
                 }
             } else if (code == 4) {
-                scaleXY = in.readU16();
+                scaleXZ = in.readU16();
             } else if (code == 5) {
-                scaleZ = in.readU16();
+                scaleY = in.readU16();
             } else if (code == 6) {
                 rotation = in.readU16();
             } else if (code == 7) {
@@ -65,7 +65,7 @@ public class SpotAnimType {
             } else if ((code >= 50) && (code < 60)) {
                 colorDst[code - 50] = in.readU16();
             } else {
-                System.out.println("Error unrecognised spotanim config code: " + code);
+                Log.warnOnce("Unknown spotanim config code: " + code);
             }
         }
     }

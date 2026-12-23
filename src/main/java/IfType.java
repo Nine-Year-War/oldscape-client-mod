@@ -157,13 +157,13 @@ public class IfType {
             }
 
             if ((iface.type == TYPE_UNUSED) || (iface.type == TYPE_RECT) || (iface.type == TYPE_TEXT)) {
-                iface.color = in.read32();
+                iface.color = readColor(in);
             }
 
             if ((iface.type == TYPE_RECT) || (iface.type == TYPE_TEXT)) {
-                iface.activeColor = in.read32();
-                iface.hoverColor = in.read32();
-                iface.activeHoverColor = in.read32();
+                iface.activeColor = readColor(in);
+                iface.hoverColor = readColor(in);
+                iface.activeHoverColor = readColor(in);
             }
 
             if (iface.type == TYPE_IMAGE) {
@@ -220,7 +220,7 @@ public class IfType {
                     iface.font = fonts[fontID];
                 }
                 iface.shadow = in.readU8() == 1;
-                iface.color = in.read32();
+                iface.color = readColor(in);
                 iface.inventoryMarginX = in.read16();
                 iface.inventoryMarginY = in.read16();
                 iface.inventoryInteractable = in.readU8() == 1;
@@ -260,6 +260,14 @@ public class IfType {
             }
         }
         imageCache = null;
+    }
+
+    /**
+     * Some colours in the cache have a digit too many, such as 0xf342e10. The software renderer never
+     * looks at that byte, but in HD mode it would let the game world shine through.
+     */
+    private static int readColor(Buffer in) {
+        return in.read32() & 0xffffff;
     }
 
     public static Image24 getImage(int id, FileArchive media, String name) {
@@ -304,6 +312,11 @@ public class IfType {
     public int contentType;
     public int delegateHover;
     public boolean fill;
+    /**
+     * For a filled rectangle: it fades from its own colour at the top to this one at the bottom, or
+     * is a single colour if this is -1. The cache has no field for this; set it from code.
+     */
+    public int gradientColor = -1;
     public BitmapFont font;
     public int height;
     /**

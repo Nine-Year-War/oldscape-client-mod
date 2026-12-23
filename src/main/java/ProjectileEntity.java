@@ -44,8 +44,13 @@ public class ProjectileEntity extends Entity {
             double dx = dstX - srcX;
             double dz = dstZ - srcZ;
             double d = Math.sqrt((dx * dx) + (dz * dz));
-            x = (double) srcX + ((dx * (double) arc) / d);
-            z = (double) srcZ + ((dz * (double) arc) / d);
+            if (d == 0D) {
+                x = srcX;
+                z = srcZ;
+            } else {
+                x = (double) srcX + ((dx * (double) arc) / d);
+                z = (double) srcZ + ((dz * (double) arc) / d);
+            }
             y = srcY;
         }
         double dt = (lastCycle + 1) - cycle;
@@ -77,12 +82,31 @@ public class ProjectileEntity extends Entity {
             model.labelFaces = null;
             model.labelVertices = null;
         }
-        if ((spotanim.scaleXY != 128) || (spotanim.scaleZ != 128)) {
-            model.scale(spotanim.scaleXY, spotanim.scaleXY, spotanim.scaleZ);
+        if ((spotanim.scaleXZ != 128) || (spotanim.scaleY != 128)) {
+            model.scale(spotanim.scaleXZ, spotanim.scaleXZ, spotanim.scaleY);
         }
         model.rotateX(pitch);
         model.calculateNormals(64 + spotanim.lightAmbient, 850 + spotanim.lightAttenuation, -30, -50, -30, true);
         return model;
+    }
+
+    /**
+     * Where to draw this projectile in HD mode: as far back along its path as the time left until the
+     * tick it is at.
+     *
+     * @param tickFraction see {@link GameShell#tickFraction}.
+     */
+    public double drawX(double tickFraction) {
+        return x - (velocityX * (1 - tickFraction));
+    }
+
+    public double drawY(double tickFraction) {
+        double back = 1 - tickFraction;
+        return (y - (velocityY * back)) + (0.5 * accelerationY * back * back);
+    }
+
+    public double drawZ(double tickFraction) {
+        return z - (velocityZ * (1 - tickFraction));
     }
 
     public void update(int delta) {
